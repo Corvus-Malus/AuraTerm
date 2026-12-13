@@ -14,8 +14,16 @@ public partial class App : Application
             return;
         }
 
+        var incomingUri = UriProtocolService.FindUriArg(e.Args);
+        if (!string.IsNullOrEmpty(incomingUri) && UriProtocolService.TryForwardToRunningInstance(incomingUri))
+        {
+            // Existing AuraTerm window received the auraterm:// link and will open a new tab!
+            Shutdown(0);
+            return;
+        }
+
         base.OnStartup(e);
-        var main = new MainWindow();
+        var main = new MainWindow(initialConnectJson: null, initialUri: incomingUri);
         MainWindow = main;
         main.Show();
     }

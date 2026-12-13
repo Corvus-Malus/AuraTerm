@@ -20,16 +20,19 @@ public partial class MainWindow : Window
     private readonly SftpBrowserService _sftp;
     private readonly ServerMonitorService _monitor;
     private readonly string? _initialConnectJson;
+    private readonly string? _initialUri;
     private BridgeService? _bridge;
+    private CancellationTokenSource? _uriPipeCts;
     private bool _splashDismissed;
 
-    public MainWindow() : this(null) { }
+    public MainWindow() : this(null, null) { }
 
-    public MainWindow(string? initialConnectJson)
+    public MainWindow(string? initialConnectJson, string? initialUri = null)
     {
         InitializeComponent();
 
         _initialConnectJson = initialConnectJson;
+        _initialUri = initialUri;
         _storage = new PortableStorageService();
         _resolver = new CredentialResolverService(_storage);
         _sessions = new SessionManager(_storage, _resolver);
@@ -40,7 +43,30 @@ public partial class MainWindow : Window
         // Pre-warm WebView2 environment immediately in parallel with WPF window creation & first paint
         _ = GetOrCreateWebViewEnvAsync();
 
+        // Only primary (non-detached) windows listen on the single-instance auraterm:// Named Pipe
+        if (string.IsNullOrWhiteSpace(_initialConnectJson))
+        {
+            _uriPipeCts = UriProtocolService.StartPipeServer(HandleIncomingExternalUri);
+        }
+
         Loaded += MainWindow_Loaded;
+    }
+
+    private void HandleIncomingExternalUri(string uri)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                Activate();
+                Topmost = true;
+                Topmost = false;
+                Focus();
+            }
+            catch { }
+            _bridge?.EmitExternalUri(uri);
+        });
     }
 
     private Task<CoreWebView2Environment> GetOrCreateWebViewEnvAsync()
@@ -121,7 +147,8 @@ public partial class MainWindow : Window
                 }),
                 HandleWindowCommand,
                 OpenDetachedWindow,
-                _initialConnectJson);
+                _initialConnectJson,
+                _initialUri);
 
             core.WebMessageReceived += (_, args) =>
             {
@@ -256,6 +283,7 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        try { _uriPipeCts?.Cancel(); _uriPipeCts?.Dispose(); } catch { }
         _sftp.Dispose();
         _sessions.Dispose();
     }

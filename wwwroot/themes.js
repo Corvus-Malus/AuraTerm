@@ -1,4 +1,4 @@
-// 34 curated dark & light themes for AuraTerm
+// 35 curated dark & light themes for AuraTerm
 window.AURATERM_THEMES = [
   {
     id: 'apple-termius-dark',
@@ -1018,6 +1018,36 @@ window.AURATERM_THEMES = [
       blue: '#2DE2E6', magenta: '#B975FF', cyan: '#5CEEFF', white: '#D4F5F8',
       brightBlack: '#4B7482', brightRed: '#FF7590', brightGreen: '#75FFB8', brightYellow: '#FFD080',
       brightBlue: '#66F0F3', brightMagenta: '#D2A6FF', brightCyan: '#99F6FF', brightWhite: '#FFFFFF'
+    }
+  },
+  {
+    id: 'blade-runner-2049',
+    name: 'Blade Runner 2049',
+    isLight: false,
+    ui: {
+      bg: '#0C0908',
+      surface: '#16100D',
+      surface2: '#221813',
+      surfaceHover: '#2E211A',
+      border: 'rgba(255,122,41,0.18)',
+      text: '#F7E7DA',
+      textMuted: '#A88977',
+      accent: '#FF7A29',
+      accentSoft: 'rgba(255,122,41,0.18)',
+      success: '#38D9E8',
+      warning: '#FFB84D',
+      danger: '#FF4545'
+    },
+    term: {
+      background: '#0E0A09',
+      foreground: '#F5E4D6',
+      cursor: '#FF7A29',
+      cursorAccent: '#0E0A09',
+      selectionBackground: 'rgba(255,122,41,0.26)',
+      black: '#1A120E', red: '#FF4545', green: '#38D9E8', yellow: '#FFB84D',
+      blue: '#4FA8D5', magenta: '#E06C9F', cyan: '#5EE6F2', white: '#F5E4D6',
+      brightBlack: '#6E5548', brightRed: '#FF7070', brightGreen: '#6EE8F5', brightYellow: '#FFD080',
+      brightBlue: '#7BC3E8', brightMagenta: '#F094BC', brightCyan: '#91F2FA', brightWhite: '#FFFFFF'
     }
   }
 ];

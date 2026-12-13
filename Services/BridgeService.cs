@@ -26,6 +26,7 @@ public class BridgeService
     private readonly Action<string> _windowAction;
     private readonly Action<string, double?, double?>? _detachWindowAction;
     private readonly string? _initialConnectJson;
+    private readonly string? _initialUri;
 
     public BridgeService(
         PortableStorageService storage,
@@ -37,7 +38,8 @@ public class BridgeService
         Action<string> postJson,
         Action<string> windowAction,
         Action<string, double?, double?>? detachWindowAction = null,
-        string? initialConnectJson = null)
+        string? initialConnectJson = null,
+        string? initialUri = null)
     {
         _storage = storage;
         _resolver = resolver;
@@ -49,6 +51,7 @@ public class BridgeService
         _windowAction = windowAction;
         _detachWindowAction = detachWindowAction;
         _initialConnectJson = initialConnectJson;
+        _initialUri = initialUri;
 
         _sessions.SessionDataReceived += (sessionId, data) =>
             Emit("termData", new { sessionId, data });
@@ -100,6 +103,9 @@ public class BridgeService
                 "clearRecentHosts" => HandleClearRecentHosts(),
                 "getLogStats" => HandleGetLogStats(),
                 "clearSessionLogs" => HandleClearSessionLogs(),
+                "registerUriProtocol" => HandleRegisterUriProtocol(),
+                "unregisterUriProtocol" => HandleUnregisterUriProtocol(),
+                "openExtensionFolder" => HandleOpenExtensionFolder(),
                 "saveBookmark" => HandleSaveBookmark(payload),
                 "deleteBookmark" => HandleDeleteBookmark(payload),
                 "reorderBookmarks" => HandleReorderBookmarks(payload),
@@ -222,7 +228,9 @@ public class BridgeService
             serialPorts = SessionManager.ListSerialPorts(),
             availableShells = DetectAvailableShells(),
             dataDirectory = _storage.DataDirectory,
+            protocolRegistered = UriProtocolService.IsProtocolRegistered(),
             isDetachedWindow = !string.IsNullOrWhiteSpace(_initialConnectJson),
+            initialUri = string.IsNullOrWhiteSpace(_initialUri) ? null : UriProtocolService.ParseUri(_initialUri),
             initialConnect = string.IsNullOrWhiteSpace(_initialConnectJson)
                 ? (object?)null
                 : JsonSerializer.Deserialize<JsonElement>(_initialConnectJson)
@@ -1404,6 +1412,37 @@ public class BridgeService
         var cmd = payload.GetProperty("command").GetString() ?? "";
         Application.Current.Dispatcher.Invoke(() => _windowAction(cmd));
         return new { ok = true };
+    }
+
+    public void EmitExternalUri(string rawUri)
+    {
+        var parsed = UriProtocolService.ParseUri(rawUri);
+        if (parsed != null) Emit("externalUri", parsed);
+    }
+
+    private object HandleRegisterUriProtocol()
+    {
+        var exe = UriProtocolService.RegisterProtocol();
+        return new { registered = true, exePath = exe };
+    }
+
+    private object HandleUnregisterUriProtocol()
+    {
+        UriProtocolService.UnregisterProtocol();
+        return new { registered = false };
+    }
+
+    private object HandleOpenExtensionFolder()
+    {
+        var extDir = Path.Combine(AppContext.BaseDirectory, "BrowserExtension");
+        Directory.CreateDirectory(extDir);
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = $"\"{extDir}\"",
+            UseShellExecute = true
+        });
+        return new { opened = true, path = extDir };
     }
 
     private void Emit(string type, object payload)

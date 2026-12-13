@@ -187,6 +187,17 @@
     r.setProperty('--text-muted', theme.ui.textMuted);
     r.setProperty('--accent', theme.ui.accent);
     r.setProperty('--accent-soft', theme.ui.accentSoft);
+    // Automatic WCAG contrast text on bright accent buttons (Cyberpunk yellow, Neon cyan, Matrix green, etc.)
+    const accHex = (theme.ui.accent || '').replace('#', '');
+    let accText = '#ffffff';
+    if (/^[0-9a-fA-F]{6}$/.test(accHex)) {
+      const ar = parseInt(accHex.slice(0, 2), 16);
+      const ag = parseInt(accHex.slice(2, 4), 16);
+      const ab = parseInt(accHex.slice(4, 6), 16);
+      const lum = 0.299 * ar + 0.587 * ag + 0.114 * ab;
+      if (lum > 152) accText = '#0B0D14';
+    }
+    r.setProperty('--accent-text', accText);
     r.setProperty('--success', theme.ui.success);
     r.setProperty('--warning', theme.ui.warning);
     r.setProperty('--danger', theme.ui.danger);
