@@ -1,4 +1,4 @@
-// 30 curated dark & light themes for AuraTerm
+// 34 curated dark & light themes for AuraTerm
 window.AURATERM_THEMES = [
   {
     id: 'apple-termius-dark',
@@ -898,6 +898,126 @@ window.AURATERM_THEMES = [
       blue: '#56949F', magenta: '#907AA9', cyan: '#D7827E', white: '#9893A5',
       brightBlack: '#797593', brightRed: '#B4637A', brightGreen: '#286983', brightYellow: '#EA9D34',
       brightBlue: '#56949F', brightMagenta: '#907AA9', brightCyan: '#D7827E', brightWhite: '#575279'
+    }
+  },
+  {
+    id: 'cyberpunk-2077',
+    name: 'Cyberpunk 2077',
+    isLight: false,
+    ui: {
+      bg: '#090A12',
+      surface: '#111320',
+      surface2: '#1A1D2F',
+      surfaceHover: '#242840',
+      border: 'rgba(252,238,9,0.16)',
+      text: '#F2F4FF',
+      textMuted: '#8B92B2',
+      accent: '#FCEE09',
+      accentSoft: 'rgba(252,238,9,0.16)',
+      success: '#00F0B5',
+      warning: '#FCEE09',
+      danger: '#FF2A6D'
+    },
+    term: {
+      background: '#0A0B14',
+      foreground: '#E8ECFF',
+      cursor: '#FCEE09',
+      cursorAccent: '#0A0B14',
+      selectionBackground: 'rgba(252,238,9,0.24)',
+      black: '#151828', red: '#FF2A6D', green: '#00F0B5', yellow: '#FCEE09',
+      blue: '#00D8FF', magenta: '#D946EF', cyan: '#05F2F2', white: '#DCE2FF',
+      brightBlack: '#5C6487', brightRed: '#FF5C8D', brightGreen: '#4DFFCE', brightYellow: '#FFF55C',
+      brightBlue: '#5CE6FF', brightMagenta: '#EC79FF', brightCyan: '#66FFFF', brightWhite: '#FFFFFF'
+    }
+  },
+  {
+    id: 'cyberpunk-neon',
+    name: 'Cyberpunk Neon',
+    isLight: false,
+    ui: {
+      bg: '#0B0816',
+      surface: '#130E24',
+      surface2: '#1D1536',
+      surfaceHover: '#281E4A',
+      border: 'rgba(0,240,255,0.16)',
+      text: '#F0EAFF',
+      textMuted: '#958BB8',
+      accent: '#00F0FF',
+      accentSoft: 'rgba(0,240,255,0.16)',
+      success: '#05FFA1',
+      warning: '#FFBD39',
+      danger: '#FF2E97'
+    },
+    term: {
+      background: '#0C0918',
+      foreground: '#EFE9FF',
+      cursor: '#FF2E97',
+      cursorAccent: '#0C0918',
+      selectionBackground: 'rgba(0,240,255,0.24)',
+      black: '#18122B', red: '#FF2E97', green: '#05FFA1', yellow: '#FFBD39',
+      blue: '#00F0FF', magenta: '#C77DFF', cyan: '#38F9FF', white: '#E6DFFF',
+      brightBlack: '#665A8F', brightRed: '#FF66B3', brightGreen: '#5CFFC2', brightYellow: '#FFD475',
+      brightBlue: '#66F6FF', brightMagenta: '#DC9EFF', brightCyan: '#80FBFF', brightWhite: '#FFFFFF'
+    }
+  },
+  {
+    id: 'matrix-reloaded',
+    name: 'Matrix Reloaded',
+    isLight: false,
+    ui: {
+      bg: '#020503',
+      surface: '#060D08',
+      surface2: '#0C1A10',
+      surfaceHover: '#13281A',
+      border: 'rgba(0,255,102,0.16)',
+      text: '#D2FFE0',
+      textMuted: '#589C6C',
+      accent: '#00FF66',
+      accentSoft: 'rgba(0,255,102,0.15)',
+      success: '#00FF66',
+      warning: '#D4FF4D',
+      danger: '#FF4D5E'
+    },
+    term: {
+      background: '#030704',
+      foreground: '#9EFFB8',
+      cursor: '#00FF66',
+      cursorAccent: '#030704',
+      selectionBackground: 'rgba(0,255,102,0.26)',
+      black: '#07120A', red: '#FF4D5E', green: '#00FF66', yellow: '#D4FF4D',
+      blue: '#26E0FF', magenta: '#C77DFF', cyan: '#00F5B8', white: '#D2FFE0',
+      brightBlack: '#3B6E4B', brightRed: '#FF7A87', brightGreen: '#5CFF9D', brightYellow: '#E4FF80',
+      brightBlue: '#70EBFF', brightMagenta: '#DC9EFF', brightCyan: '#66FFD8', brightWhite: '#FFFFFF'
+    }
+  },
+  {
+    id: 'ghost-in-the-shell',
+    name: 'Ghost in the Shell',
+    isLight: false,
+    ui: {
+      bg: '#061015',
+      surface: '#0B1A22',
+      surface2: '#112631',
+      surfaceHover: '#193544',
+      border: 'rgba(45,226,230,0.16)',
+      text: '#DDF8FA',
+      textMuted: '#6FA3B0',
+      accent: '#2DE2E6',
+      accentSoft: 'rgba(45,226,230,0.16)',
+      success: '#39FF9C',
+      warning: '#FFB84D',
+      danger: '#FF4B6E'
+    },
+    term: {
+      background: '#071319',
+      foreground: '#D4F5F8',
+      cursor: '#2DE2E6',
+      cursorAccent: '#071319',
+      selectionBackground: 'rgba(45,226,230,0.24)',
+      black: '#0D1F28', red: '#FF4B6E', green: '#39FF9C', yellow: '#FFB84D',
+      blue: '#2DE2E6', magenta: '#B975FF', cyan: '#5CEEFF', white: '#D4F5F8',
+      brightBlack: '#4B7482', brightRed: '#FF7590', brightGreen: '#75FFB8', brightYellow: '#FFD080',
+      brightBlue: '#66F0F3', brightMagenta: '#D2A6FF', brightCyan: '#99F6FF', brightWhite: '#FFFFFF'
     }
   }
 ];
