@@ -250,9 +250,11 @@
     }
     const cmpBtn = document.getElementById('btn-compact-toggle');
     if (cmpBtn) {
+      const tr = (k, fb) => window.AuraI18n ? window.AuraI18n.t(k, fb) : fb;
       cmpBtn.classList.toggle('active', !!state.settings.compactMode);
-      cmpBtn.textContent = state.settings.compactMode ? '⊞ Компакт: Вкл' : '⊟ Компакт';
+      cmpBtn.textContent = state.settings.compactMode ? tr('compactOn', '⊞ Компакт: Вкл') : tr('compactOff', '⊟ Компакт');
     }
+    window.AuraI18n?.applyToDom(state.settings.language || 'ru');
     requestAnimationFrame(() => updateAdaptiveLayout());
     applySidebarTabOrder();
     if (tb) {
@@ -1167,18 +1169,19 @@
         ];
     const defCmd = (state.settings.defaultShell || 'powershell.exe').trim().toLowerCase();
 
+    const tr = (k, fb) => window.AuraI18n ? window.AuraI18n.t(k, fb) : fb;
     const menu = document.createElement('div');
     menu.className = 'shell-picker-menu';
     menu._anchor = anchorEl;
-    menu.innerHTML = `<div class="shell-picker-head">Выберите локальную оболочку</div>` + shells.map((sh, i) => {
+    menu.innerHTML = `<div class="shell-picker-head">${esc(tr('shellPickerHead', 'Выберите локальную оболочку'))}</div>` + shells.map((sh, i) => {
       const isDef = (sh.command || '').trim().toLowerCase() === defCmd;
       return `
         <div class="shell-picker-item" data-sidx="${i}" title="${esc(sh.command)}">
           <span class="shell-picker-badge" style="background:${esc(sh.color)}22;color:${esc(sh.color)};">${esc(sh.badge || 'SH')}</span>
           <span class="shell-picker-name">${esc(sh.name)}</span>
-          ${isDef ? '<span class="shell-picker-def">осн.</span>' : ''}
-          <button type="button" class="shell-picker-act" data-sact="split" title="Открыть рядом (сплит справа)">◫</button>
-          <button type="button" class="shell-picker-act ${isDef ? 'is-def' : ''}" data-sact="def" title="Сделать оболочкой по умолчанию">${isDef ? '★' : '☆'}</button>
+          ${isDef ? `<span class="shell-picker-def">${esc(tr('shellDefBadge', 'осн.'))}</span>` : ''}
+          <button type="button" class="shell-picker-act" data-sact="split" title="${esc(tr('shellTipSplit', 'Открыть рядом (сплит справа)'))}">◫</button>
+          <button type="button" class="shell-picker-act ${isDef ? 'is-def' : ''}" data-sact="def" title="${esc(tr('shellTipDef', 'Сделать оболочкой по умолчанию'))}">${isDef ? '★' : '☆'}</button>
         </div>
       `;
     }).join('');
@@ -1301,10 +1304,9 @@
     const shellDropBtn = document.createElement('button');
     shellDropBtn.className = 'icon-btn';
     shellDropBtn.style.height = '26px';
-    shellDropBtn.style.minWidth = '22px';
+    shellDropBtn.style.minWidth = '26px';
     shellDropBtn.style.padding = '0 5px';
-    shellDropBtn.style.fontSize = '0.72rem';
-    shellDropBtn.textContent = '▾';
+    shellDropBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;"><polyline points="6 9 12 15 18 9"/></svg>';
     shellDropBtn.title = 'Выбрать оболочку (PowerShell, CMD, Git Bash, WSL, Zsh…)';
     shellDropBtn.onclick = e => {
       e.stopPropagation();
@@ -2613,15 +2615,16 @@
 
     const filterBar = document.getElementById('theme-filter-bar');
     if (filterBar) {
+      const tr = (k, fb) => window.AuraI18n ? window.AuraI18n.t(k, fb) : fb;
       const allBuiltin = window.AURATERM_THEMES || [];
       const darkCnt = allBuiltin.filter(t => !t.isLight).length;
       const lightCnt = allBuiltin.filter(t => !!t.isLight).length;
       filterBar.querySelectorAll('.theme-filter-btn').forEach(btn => {
         const f = btn.dataset.tfilter;
         btn.classList.toggle('active', f === activeThemeFilter);
-        if (f === 'all') btn.textContent = `Все (${allBuiltin.length})`;
-        else if (f === 'dark') btn.textContent = `Тёмные (${darkCnt})`;
-        else if (f === 'light') btn.textContent = `Светлые (${lightCnt})`;
+        if (f === 'all') btn.textContent = `${tr('filterAll', 'Все')} (${allBuiltin.length})`;
+        else if (f === 'dark') btn.textContent = `${tr('filterDark', 'Тёмные')} (${darkCnt})`;
+        else if (f === 'light') btn.textContent = `${tr('filterLight', 'Светлые')} (${lightCnt})`;
         btn.onclick = () => {
           activeThemeFilter = f;
           renderThemes();

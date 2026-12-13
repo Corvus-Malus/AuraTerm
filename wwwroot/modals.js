@@ -1827,26 +1827,27 @@ window.AuraModals = (() => {
   function openSettingsModal(app, initialTab = 'ui', initialHelpTopic = null) {
     let activeCat = initialTab;
     let pendingHelpTopic = initialHelpTopic;
-    const cats = [
-      { id: 'ui', icon: '🎨', label: 'Интерфейс и панель' },
-      { id: 'term', icon: '💻', label: 'Терминал и шрифт' },
-      { id: 'input', icon: '🖱', label: 'Мышь и клавиши' },
-      { id: 'highlight', icon: '✨', label: 'Подсветка вывода' },
-      { id: 'monitor', icon: '📊', label: 'Мониторинг и логи' },
-      ...(window.AuraExpOnu ? [{ id: 'experimental', icon: '🧪', label: 'Экспериментальные' }] : []),
-      { id: 'security', icon: '🔒', label: 'Портативность и сброс' },
-      { id: 'help', icon: '📖', label: 'Справка' },
-      { id: 'about', icon: 'ⓘ', label: 'О программе' }
+    const tr = (k, fb) => window.AuraI18n ? window.AuraI18n.t(k, fb) : fb;
+    const getCats = () => [
+      { id: 'ui', icon: '🎨', label: tr('catUi', 'Интерфейс и панель') },
+      { id: 'term', icon: '💻', label: tr('catTerminal', 'Терминал и шрифт') },
+      { id: 'input', icon: '🖱', label: tr('catInput', 'Мышь и клавиши') },
+      { id: 'highlight', icon: '✨', label: tr('catHighlight', 'Подсветка вывода') },
+      { id: 'monitor', icon: '📊', label: tr('catMonitor', 'Мониторинг и логи') },
+      ...(window.AuraExpOnu ? [{ id: 'experimental', icon: '🧪', label: tr('catExperimental', 'Экспериментальные') }] : []),
+      { id: 'security', icon: '🔒', label: tr('catPortable', 'Портативность и сброс') },
+      { id: 'help', icon: '📖', label: tr('catHelp', 'Справка') },
+      { id: 'about', icon: 'ⓘ', label: tr('catAbout', 'О программе') }
     ];
 
     const el = backdrop();
     el.innerHTML = `
       <div class="modal settings-win">
         <div class="modal-header">
-          <div class="modal-title">⚙ Настройки AuraTerm</div>
+          <div class="modal-title" id="sw-modal-title">⚙ ${esc(tr('settingsTitle', 'Настройки AuraTerm'))}</div>
           <div class="settings-search-wrap">
-            <input id="sw-search" class="settings-search-input" type="text" autocomplete="off" placeholder="🔍 Поиск по настройкам…" />
-            <button id="sw-search-clear" class="settings-search-clear" title="Очистить поиск">✕</button>
+            <input id="sw-search" class="settings-search-input" type="text" autocomplete="off" placeholder="🔍 ${esc(tr('settingsSearchPlaceholder', 'Поиск по настройкам…'))}" />
+            <button id="sw-search-clear" class="settings-search-clear" title="✕">✕</button>
           </div>
           <button class="mini-btn" id="m-close">✕</button>
         </div>
@@ -1902,8 +1903,9 @@ window.AuraModals = (() => {
     const searchClear = document.getElementById('sw-search-clear');
 
     const SETTINGS_SEARCH_INDEX = [
+      { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Язык интерфейса (RU / EN / DE / ES / 中文)', desc: 'Переключение языка меню, кнопок, панелей и настроек без перезапуска', kw: 'язык language english deutsch español chinese перевод i18n русский английский' },
       { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Компактный режим (плотность интерфейса)', desc: 'Сжимает верхнюю шапку, вкладки и карточки — вмещает больше IP и строк терминала', kw: 'компактный плотность режим compact сжать место' },
-      { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Масштаб кнопок и интерфейса', desc: 'Увеличивает иконки, кнопки и отступы (95% – 130%)', kw: 'масштаб размер кнопок ui scale зум' },
+      { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Масштаб кнопок и интерфейса', desc: 'Плавный ползунок 85% – 135% с шагом 5%', kw: 'масштаб размер кнопок ui scale зум проценты' },
       { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Шрифт интерфейса и его размер', desc: 'Segoe UI, Inter, Arial, Cascadia (11–18 px)', kw: 'шрифт меню интерфейс размер font ui' },
       { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Только значки в верхней шапке (без подписей)', desc: 'Скрывает подписи кнопок вверху — оставляет больше места под IP и панель переменных', kw: 'шапка значки иконки верхняя панель titlebar icons' },
       { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Расположение и стиль боковой панели', desc: 'Слева/справа, сверху (авто-значки), сверху только значки, вертикальные вкладки, плитки или сбоку только значки', kw: 'боковая панель sidebar значки иконки вкладки слева справа icons авто' },
@@ -2024,7 +2026,11 @@ window.AuraModals = (() => {
 
     function renderNav() {
       const searching = !!(searchInput && searchInput.value.trim());
-      navEl.innerHTML = cats.map(c => `
+      const catsNow = getCats();
+      const titleEl = document.getElementById('sw-modal-title');
+      if (titleEl) titleEl.textContent = `⚙ ${tr('settingsTitle', 'Настройки AuraTerm')}`;
+      if (searchInput) searchInput.placeholder = `🔍 ${tr('settingsSearchPlaceholder', 'Поиск по настройкам…')}`;
+      navEl.innerHTML = catsNow.map(c => `
         <button class="settings-nav-item ${!searching && c.id === activeCat ? 'active' : ''}" data-cat="${c.id}">
           <span>${c.icon}</span><span>${c.label}</span>
         </button>
@@ -2045,10 +2051,24 @@ window.AuraModals = (() => {
       const s = app.state.settings;
 
       if (activeCat === 'ui') {
+        const curLang = s.language || 'ru';
+        const langs = window.AuraI18n?.LANGUAGES || [{ code: 'ru', native: 'Русский', flag: '🇷🇺' }];
+        const curScalePct = Math.round((parseFloat(s.uiScale) || 1) * 100);
         contentEl.innerHTML = `
           <div>
-            <div class="settings-pane-title">Интерфейс и боковая панель</div>
-            <div class="settings-pane-sub">Размер кнопок, компактность, шрифт меню и расположение боковой панели.</div>
+            <div class="settings-pane-title">${esc(tr('catUi', 'Интерфейс и боковая панель'))}</div>
+            <div class="settings-pane-sub">Язык, размер кнопок, компактность, шрифт меню и расположение боковой панели.</div>
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">${esc(tr('langCardTitle', '🌐 Язык интерфейса'))}</div>
+              <div class="setting-row-desc">${esc(tr('langCardDesc', 'Переключает язык меню, кнопок и панелей мгновенно без перезапуска.'))}</div>
+            </div>
+            <div class="setting-row-ctrl">
+              <select id="sw-language">
+                ${langs.map(l => `<option value="${l.code}" ${curLang === l.code ? 'selected' : ''}>${l.flag} ${esc(l.native)}</option>`).join('')}
+              </select>
+            </div>
           </div>
           <div class="setting-row-card">
             <div class="setting-row-info">
@@ -2060,15 +2080,11 @@ window.AuraModals = (() => {
           <div class="setting-row-card">
             <div class="setting-row-info">
               <div class="setting-row-title">Масштаб кнопок и интерфейса</div>
-              <div class="setting-row-desc">Увеличивает иконки, кнопки и отступы (не влияет на чёткость шрифта терминала).</div>
+              <div class="setting-row-desc">Плавная регулировка от 85% до 135% с шагом 5% (клик по числу сбрасывает на 100%).</div>
             </div>
             <div class="setting-row-ctrl">
-              <select id="sw-ui-scale">
-                <option value="0.95" ${String(s.uiScale) === '0.95' ? 'selected' : ''}>Компактный (95%)</option>
-                <option value="1" ${!s.uiScale || String(s.uiScale) === '1' ? 'selected' : ''}>Стандартный (100%)</option>
-                <option value="1.15" ${String(s.uiScale) === '1.15' ? 'selected' : ''}>Крупный (115%)</option>
-                <option value="1.3" ${String(s.uiScale) === '1.3' ? 'selected' : ''}>Очень крупный (130%)</option>
-              </select>
+              <input type="range" id="sw-ui-scale" min="85" max="135" step="5" value="${curScalePct}" style="flex:1;" />
+              <span id="sw-ui-scale-val" title="Нажмите для сброса на 100%" style="font-family:var(--font-mono);min-width:46px;text-align:right;cursor:pointer;color:var(--accent);font-weight:600;">${curScalePct}%</span>
             </div>
           </div>
           <div class="setting-row-card">
@@ -2137,8 +2153,31 @@ window.AuraModals = (() => {
             ${toggleHtml('sw-disable-gpu', !!s.disableGpuAcceleration)}
           </div>
         `;
+        document.getElementById('sw-language').onchange = e => {
+          s.language = e.target.value;
+          window.AuraI18n?.applyToDom(s.language);
+          app.renderThemes?.();
+          persistAll();
+          renderNav();
+          renderCategory();
+          const chosen = (window.AuraI18n?.LANGUAGES || []).find(l => l.code === s.language);
+          app.toast(`${tr('langChangedToast', 'Язык:')} ${chosen ? chosen.native : s.language}`, 'success');
+        };
         document.getElementById('sw-compact-mode').onchange = e => { s.compactMode = e.target.checked; persistAll(); };
-        document.getElementById('sw-ui-scale').onchange = e => { s.uiScale = parseFloat(e.target.value) || 1; persistAll(); };
+        const scaleInp = document.getElementById('sw-ui-scale');
+        const scaleVal = document.getElementById('sw-ui-scale-val');
+        scaleInp.oninput = e => {
+          const pct = parseInt(e.target.value, 10) || 100;
+          s.uiScale = Math.round(pct) / 100;
+          scaleVal.textContent = pct + '%';
+          persistAll();
+        };
+        scaleVal.onclick = () => {
+          s.uiScale = 1;
+          scaleInp.value = '100';
+          scaleVal.textContent = '100%';
+          persistAll();
+        };
         document.getElementById('sw-ui-font').onchange = e => { s.uiFontFamily = e.target.value; persistAll(); };
         document.getElementById('sw-ui-fsize').oninput = e => {
           s.uiFontSize = parseInt(e.target.value, 10) || 13;

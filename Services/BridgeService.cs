@@ -264,17 +264,18 @@ public class BridgeService
             list.Add(new { id = "pwsh", name = "PowerShell 7", badge = "PS7", color = "#5AC8FA", command = "pwsh.exe" });
         }
 
-        // 3. Git Bash
+        // 3. Git Bash (prefer real usr\bin\bash.exe over the 47KB bin\bash.exe shim for clean ConPTY hosting)
         string[] gitCandidates =
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git", "bin", "bash.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "bin", "bash.exe")
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "usr", "bin", "bash.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git", "usr", "bin", "bash.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "usr", "bin", "bash.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe")
         };
         var gitBash = gitCandidates.FirstOrDefault(File.Exists);
         if (gitBash != null)
         {
-            list.Add(new { id = "git-bash", name = "Git Bash", badge = "GIT", color = "#F2994A", command = $"\"{gitBash}\" -i -l" });
+            list.Add(new { id = "git-bash", name = "Git Bash", badge = "GIT", color = "#F2994A", command = $"\"{gitBash}\" --login -i" });
         }
 
         // 4. WSL (Default / Bash / Zsh)
