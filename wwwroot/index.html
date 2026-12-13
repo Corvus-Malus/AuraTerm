@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AuraTerm</title>
+  <link rel="stylesheet" href="vendor/xterm.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- TOP TITLEBAR + QUICK CONNECT ADDRESS BAR -->
+    <header class="titlebar" id="titlebar">
+      <button class="icon-btn" id="btn-toggle-sidebar" title="Показать / скрыть боковую панель (Ctrl+B)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <div class="brand" id="drag-brand">
+        <div class="brand-logo">&gt;_</div>
+        <span>AuraTerm</span>
+      </div>
+
+      <!-- Quick Connect Address Bar -->
+      <div class="quick-connect-wrap" id="qc-wrap">
+        <div class="quick-connect-bar">
+          <select id="qc-proto-mode" class="qc-proto-select" title="Протокол по умолчанию для быстрого подключения">
+            <option value="Ask">Спросить</option>
+            <option value="Telnet">Telnet</option>
+            <option value="Ssh">SSH</option>
+            <option value="RawTcp">Raw TCP</option>
+          </select>
+          <input id="qc-input" class="qc-input" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="IP или host:port (Enter)..." />
+          <button id="qc-go-btn" class="qc-go-btn" title="Подключиться (Enter)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:14px;height:14px;flex-shrink:0;"><polyline points="9 18 15 12 9 6"/></svg>
+            <span>Вход</span>
+          </button>
+        </div>
+        <div id="qc-ask-popover" class="qc-ask-popover" style="display:none;"></div>
+      </div>
+
+      <button class="icon-btn text-btn" id="btn-new-conn" title="Новое подключение (SSH / Telnet / COM / Shell)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>Подключение</span>
+      </button>
+
+      <div class="titlebar-drag" id="titlebar-drag-area"></div>
+
+      <div class="titlebar-tools">
+        <div class="layout-pill-group">
+          <button class="icon-btn" id="btn-split-h" title="2 окна рядом (переключатель)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-split-v" title="2 окна сверху/снизу (переключатель)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="12" x2="21" y2="12"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-split-grid" title="Сетка 2×2 (переключатель)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/><line x1="3" y1="12" x2="21" y2="12"/></svg>
+          </button>
+        </div>
+        <button class="icon-btn text-btn" id="btn-broadcast" title="Вещание ввода во все окна текущей вкладки">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
+          <span>Вещание</span>
+        </button>
+        <button class="icon-btn" id="btn-open-settings" title="Настройки программы (Ctrl+,)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+
+      <div class="win-controls">
+        <button class="win-btn" id="win-min" title="Свернуть">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button class="win-btn" id="win-max" title="Развернуть">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+        </button>
+        <button class="win-btn close" id="win-close" title="Закрыть">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- MAIN BODY -->
+    <div class="main-body" id="main-body">
+      <!-- SIDEBAR -->
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-top-bar">
+          <nav class="seg-nav">
+            <button class="seg-btn active" data-panel="bookmarks" title="Закладки и сохранённые хосты">
+              <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>
+              <span class="seg-lbl">Закладки</span>
+            </button>
+            <button class="seg-btn" data-panel="subnets" title="Правила автологина по подсетям CIDR">
+              <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+              <span class="seg-lbl">Подсети</span>
+            </button>
+            <button class="seg-btn" data-panel="macros" title="Макросы и быстрые команды (Ctrl+Space)">
+              <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              <span class="seg-lbl">Макросы</span>
+            </button>
+            <button class="seg-btn" data-panel="sftp" title="SFTP / SCP файловый браузер">
+              <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span class="seg-lbl">SFTP</span>
+            </button>
+            <button class="seg-btn" data-panel="themes" title="Цветовые темы и конструктор тем">
+              <svg class="seg-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a10 10 0 0 0 0 20 2.5 2.5 0 0 0 2.5-2.5c0-.6-.2-1.2-.6-1.6-.4-.4-.6-1-.6-1.6a2.5 2.5 0 0 1 2.5-2.5H17a5 5 0 0 0 5-5c0-4.4-4.5-7.8-10-7.8z"/><circle cx="7.5" cy="11.5" r="1.2" fill="currentColor"/><circle cx="10.5" cy="7.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="7.5" r="1.2" fill="currentColor"/><circle cx="17.5" cy="11.5" r="1.2" fill="currentColor"/></svg>
+              <span class="seg-lbl">Темы</span>
+            </button>
+          </nav>
+          <button class="mini-btn" id="btn-flip-sidebar" title="Переместить боковую панель влево / вправо">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><line x1="3" y1="5" x2="21" y2="5"/><polyline points="7 23 3 19 7 15"/><line x1="21" y1="19" x2="3" y2="19"/></svg>
+          </button>
+        </div>
+        <div class="sidebar-content-wrap">
+
+        <!-- Panel: Bookmarks -->
+        <section class="sidebar-panel" id="panel-bookmarks">
+          <div class="sidebar-toolbar">
+            <input type="text" id="search-bookmarks" class="search-input" placeholder="Поиск закладок и IP..." />
+            <div class="sidebar-row">
+              <button class="btn btn-primary" id="btn-add-bookmark" style="flex:1;padding:0 10px;">＋ Закладка</button>
+              <button class="btn" id="btn-add-bm-group" style="padding:0 10px;" title="Создать новую группу (папку) закладок">📁 Группа</button>
+              <button class="btn" id="btn-quick-local" style="padding:0 10px;" title="Открыть локальный PowerShell / CMD">Shell</button>
+            </div>
+          </div>
+          <div class="sidebar-list" id="bookmarks-list"></div>
+        </section>
+
+        <!-- Panel: Subnet Auto-Login Rules -->
+        <section class="sidebar-panel" id="panel-subnets" style="display:none;">
+          <div class="sidebar-toolbar">
+            <button class="btn btn-primary" id="btn-add-subnet" style="width:100%;">＋ Добавить правило подсети</button>
+          </div>
+          <div class="subnet-tester">
+            <div style="font-size:11.5px;font-weight:600;color:var(--text);">Проверка автологина по IP</div>
+            <div class="sidebar-row">
+              <input id="tester-ip" class="input mono" style="flex:1;height:28px;font-size:12px;" placeholder="напр. 10.0.10.1" />
+              <select id="tester-proto" style="height:28px;font-size:11.5px;padding:0 6px;">
+                <option value="Telnet">Telnet</option>
+                <option value="Ssh">SSH</option>
+              </select>
+            </div>
+            <div id="tester-result" class="subnet-tester-result">Введите IP, чтобы увидеть какое правило сработает.</div>
+          </div>
+          <div class="sidebar-list" id="subnets-list"></div>
+        </section>
+
+        <!-- Panel: Macros -->
+        <section class="sidebar-panel" id="panel-macros" style="display:none;">
+          <div class="sidebar-toolbar">
+            <input type="text" id="search-macros" class="search-input" placeholder="Поиск макросов..." />
+            <div class="sidebar-row">
+              <button class="btn btn-primary" id="btn-add-macro" style="flex:1;padding:0 10px;">＋ Макрос</button>
+              <button class="btn" id="btn-add-macro-folder" style="padding:0 10px;" title="Создать новую категорию (папку) макросов">📁 Группа</button>
+              <button class="btn btn-record" id="btn-record-macro" style="padding:0 10px;" title="Записать действия прямо из терминала">● Запись</button>
+            </div>
+            <label class="checkbox-row" style="font-size:11.5px;color:var(--text-muted);">
+              <input type="checkbox" id="chk-macro-broadcast" />
+              Запускать во всех окнах текущей вкладки
+            </label>
+          </div>
+          <div class="sidebar-list" id="macros-list"></div>
+          <div style="padding:8px 10px;border-top:1px solid var(--border);font-size:11px;color:var(--text-muted);text-align:center;">
+            Подсказка: нажмите <strong style="color:var(--text);">Ctrl+Space</strong> для быстрого меню макросов
+          </div>
+        </section>
+
+        <!-- Panel: SFTP File Browser -->
+        <section class="sidebar-panel" id="panel-sftp" style="display:none;">
+          <div class="sidebar-toolbar" style="gap:6px;">
+            <div class="sidebar-row" style="justify-content:space-between;">
+              <span style="font-weight:600;font-size:12px;" id="sftp-header-title">SSH браузер (SFTP)</span>
+              <span class="pill muted" id="sftp-mode-badge">Не подключён</span>
+            </div>
+            <div class="sftp-actions-bar">
+              <button class="mini-btn" id="sftp-up" title="На уровень вверх (..)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+              </button>
+              <button class="mini-btn" id="sftp-download" title="Скачать выбранный файл">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              </button>
+              <button class="mini-btn" id="sftp-upload" title="Загрузить файл(ы) на устройство">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              </button>
+              <button class="mini-btn" id="sftp-refresh" title="Обновить список">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.5 15a9 9 0 1 1-2.1-9.4L23 10"/></svg>
+              </button>
+              <button class="mini-btn" id="sftp-mkdir" title="Создать папку">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+              </button>
+              <button class="mini-btn" id="sftp-edit" title="Редактировать / создать текстовый файл">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+              </button>
+              <button class="mini-btn" id="sftp-chmod" title="Права доступа (chmod)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              </button>
+              <button class="mini-btn del" id="sftp-delete" title="Удалить выбранное">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+              </button>
+              <button class="mini-btn active" id="sftp-toggle-hidden" title="Показывать скрытые файлы (.*)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+              </button>
+            </div>
+            <input type="text" id="sftp-path-input" class="search-input mono" style="font-family:var(--font-mono);font-size:12px;" placeholder="/root/" />
+          </div>
+          <div class="sidebar-list sftp-list" id="sftp-file-list">
+            <div class="empty-hint">Подключитесь по <b>SSH</b>, чтобы просматривать и редактировать файлы сервера или флешки роутера.</div>
+          </div>
+          <div class="sftp-footer">
+            <label class="checkbox-row" style="font-size:11.5px;">
+              <input type="checkbox" id="sftp-follow-terminal" checked />
+              Следовать за папкой терминала
+            </label>
+          </div>
+        </section>
+
+        <!-- Panel: Pure Clean Themes Gallery + Custom Theme Builder -->
+        <section class="sidebar-panel" id="panel-themes" style="display:none;">
+          <div class="sidebar-toolbar" style="padding:12px 12px 10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div>
+                <div style="font-weight:600;font-size:0.96rem;">Цветовые темы</div>
+                <div style="font-size:0.82rem;color:var(--text-muted);">Нажмите на тему или соберите свою</div>
+              </div>
+            </div>
+            <button class="btn btn-primary" id="btn-create-theme" style="width:100%;">🎨 Создать свою тему</button>
+            <div class="term-contrast-box">
+              <label for="themes-term-override" style="font-size:0.78rem;color:var(--text-muted);font-weight:600;">Фон консоли (отдельно от темы)</label>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <select id="themes-term-override" style="flex:1;height:28px;font-size:0.82rem;padding:0 8px;">
+                  <option value="theme">Как в теме</option>
+                  <option value="black">Чёрная (#08090C)</option>
+                  <option value="graphite">Тёмный графит (#111318)</option>
+                  <option value="navy">Тёмно-синяя (#071929)</option>
+                  <option value="paper">Светлая (#F9FAFC)</option>
+                  <option value="custom">Свой цвет…</option>
+                </select>
+                <input type="color" id="themes-term-custom-color" value="#08090C" title="Выбрать свой цвет фона консоли"
+                       style="width:28px;height:28px;border:1px solid var(--border);border-radius:7px;background:transparent;cursor:pointer;padding:1px;display:none;" />
+              </div>
+            </div>
+            <div class="theme-filter-bar" id="theme-filter-bar">
+              <button class="theme-filter-btn active" data-tfilter="all">Все</button>
+              <button class="theme-filter-btn" data-tfilter="dark">Тёмные</button>
+              <button class="theme-filter-btn" data-tfilter="light">Светлые</button>
+            </div>
+          </div>
+          <div class="sidebar-list" style="padding:2px 0 12px;" id="themes-list-wrap">
+            <div id="custom-themes-section" style="display:none;">
+              <div class="section-label" style="padding:8px 14px 2px;">Мои темы</div>
+              <div class="themes-grid" id="custom-themes-grid"></div>
+            </div>
+            <div class="section-label" id="builtin-themes-label" style="padding:8px 14px 2px;display:none;">Встроенные темы</div>
+            <div class="themes-grid" id="themes-grid"></div>
+          </div>
+          <div style="padding:10px 12px;border-top:1px solid var(--border);background:var(--surface);">
+            <button class="btn" id="btn-open-settings-side" style="width:100%;">⚙ Открыть все настройки…</button>
+          </div>
+        </section>
+        </div>
+      </aside>
+
+      <div class="sidebar-resizer" id="sidebar-resizer"></div>
+
+      <!-- RIGHT WORKSPACE -->
+      <main class="workspace">
+        <div class="tab-strip" id="tab-strip"></div>
+        <div class="pane-root" id="pane-root"></div>
+
+        <!-- EXPANDABLE REMOTE MONITORING DOCK (SSH Servers / Routers) -->
+        <div class="monitor-dock" id="monitor-dock" style="display:none;">
+          <div class="monitor-bar" id="monitor-bar-toggle" title="Нажмите, чтобы развернуть графики нагрузки и трафика">
+            <div class="monitor-metrics-inline">
+              <span class="mon-chip" id="mon-host-chip" style="display:none;font-weight:600;color:var(--accent);">🖥 <b id="mon-host-val"></b></span>
+              <span class="mon-chip"><span class="mon-dot" style="background:#30D158;"></span>CPU <b id="mon-cpu-val">—</b><svg id="mon-mini-cpu-svg" viewBox="0 0 56 16" style="width:56px;height:16px;background:var(--term-bg);border:1px solid var(--border);border-radius:4px;margin-left:3px;" preserveAspectRatio="none"></svg></span>
+              <span class="mon-chip"><span class="mon-dot" style="background:#BF5AF2;"></span>RAM <b id="mon-ram-val">—</b></span>
+              <span class="mon-chip"><span class="mon-dot" style="background:#0A84FF;"></span>↓ <b id="mon-rx-val">—</b></span>
+              <span class="mon-chip"><span class="mon-dot" style="background:#FF9F0A;"></span>↑ <b id="mon-tx-val">—</b></span>
+              <span class="mon-chip" id="mon-disk-chip" style="display:none;">/: <b id="mon-disk-val">—</b></span>
+              <span class="mon-chip" id="mon-up-chip" style="color:var(--text-muted);">⏱ <b id="mon-up-val">—</b></span>
+            </div>
+            <div class="monitor-controls" id="monitor-controls-stop">
+              <select id="mon-interval" class="mon-select" title="Интервал опроса (чем реже, тем меньше нагрузка на роутер)">
+                <option value="3">3 сек</option>
+                <option value="5" selected>5 сек</option>
+                <option value="10">10 сек</option>
+                <option value="30">30 сек</option>
+              </select>
+              <button class="mini-btn" id="mon-power-btn" title="Включить / выключить мониторинг">⏻</button>
+              <span id="mon-chevron" style="font-size:11px;color:var(--text-muted);padding:0 4px;">▲ Графики</span>
+            </div>
+          </div>
+
+          <div class="monitor-drawer" id="monitor-drawer" style="display:none;">
+            <div class="monitor-charts-grid">
+              <div class="chart-card">
+                <div class="chart-card-head">
+                  <span>Процессор (CPU)</span>
+                  <span class="chart-val" id="chart-cpu-now" style="color:#0A84FF;">0%</span>
+                </div>
+                <svg class="chart-svg" id="chart-cpu-svg" viewBox="0 0 260 68" preserveAspectRatio="none"></svg>
+                <div class="chart-sub" id="chart-load-sub">Load avg: —</div>
+              </div>
+              <div class="chart-card">
+                <div class="chart-card-head">
+                  <span>Память (RAM)</span>
+                  <span class="chart-val" id="chart-ram-now" style="color:#BF5AF2;">0%</span>
+                </div>
+                <svg class="chart-svg" id="chart-ram-svg" viewBox="0 0 260 68" preserveAspectRatio="none"></svg>
+                <div class="chart-sub" id="chart-ram-sub">— / — МБ</div>
+              </div>
+              <div class="chart-card">
+                <div class="chart-card-head">
+                  <span>Сеть: ↓ Скачивание / ↑ Отдача</span>
+                  <span class="chart-val" id="chart-net-now" style="color:#30D158;">0 КБ/с</span>
+                </div>
+                <svg class="chart-svg" id="chart-net-svg" viewBox="0 0 260 68" preserveAspectRatio="none"></svg>
+                <div class="chart-sub" id="chart-net-sub">↓ 0 КБ/с • ↑ 0 КБ/с</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <!-- STATUS BAR -->
+    <footer class="statusbar">
+      <div class="status-group">
+        <div class="profile-bar" id="profile-bar">
+          <button class="profile-picker-btn" id="btn-profile-picker" title="Переключить профиль рабочего пространства (свой набор закладок, подсетей и макросов)">
+            <span class="profile-dot" id="profile-active-dot"></span>
+            <span class="profile-name" id="profile-active-name">Основной</span>
+            <svg class="profile-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+          </button>
+          <div class="profile-dropdown" id="profile-dropdown" style="display:none;"></div>
+        </div>
+        <button class="status-toggle-btn" id="btn-compact-toggle" title="Переключить компактный режим (сжимает шапку, панели и карточки)">⊟ Компакт</button>
+        <span class="status-pill" id="status-session">Готов к работе</span>
+        <span class="status-pill" id="status-macro" style="display:none;color:var(--accent);"></span>
+        <span class="status-pill" id="status-recording" style="display:none;color:var(--danger);font-weight:600;">● Идёт запись макроса...</span>
+      </div>
+      <div class="status-group">
+        <span class="status-pill" id="status-dims">—</span>
+        <span class="status-pill">UTF-8</span>
+        <span class="status-pill" style="color:var(--success);">● Портативный режим</span>
+        <span class="status-pill" id="btn-help-status" style="cursor:pointer;color:var(--accent);font-weight:500;" title="Справка и документация по функциям AuraTerm">📖 Справка</span>
+        <span class="status-pill" id="btn-about-status" style="cursor:pointer;color:var(--text-muted);" title="О программе">ⓘ О программе</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- MODAL BACKDROP -->
+  <div id="modal-backdrop" class="modal-backdrop hidden"></div>
+  <!-- SECONDARY MODAL BACKDROP (for MobaXterm Macro Line Editor over Macro Editor) -->
+  <div id="submodal-backdrop" class="modal-backdrop hidden" style="z-index:1100;"></div>
+
+  <!-- CTRL+SPACE MACRO QUICK POPUP -->
+  <div id="macro-popup" class="macro-popup hidden">
+    <div style="padding:10px;border-bottom:1px solid var(--border);">
+      <input id="macro-popup-search" class="search-input" placeholder="Быстрый запуск макроса (введите имя и Enter)..." />
+    </div>
+    <div id="macro-popup-list" class="macro-popup-list"></div>
+  </div>
+
+  <!-- CTRL+K UNIVERSAL COMMAND PALETTE -->
+  <div id="cmd-palette-backdrop" class="cmd-palette-backdrop hidden">
+    <div class="cmd-palette" id="cmd-palette">
+      <div class="cmd-palette-head">
+        <span style="color:var(--accent);font-weight:700;font-size:1rem;">⌘</span>
+        <input id="cmd-palette-input" class="cmd-palette-input" type="text" autocomplete="off" spellcheck="false"
+               placeholder="Поиск вкладок, закладок IP, макросов и действий… (Ctrl+K)" />
+        <span class="cmd-palette-kbd">Esc</span>
+      </div>
+      <div id="cmd-palette-list" class="cmd-palette-list"></div>
+    </div>
+  </div>
+
+  <!-- CONTEXT MENU -->
+  <div id="context-menu" class="context-menu hidden"></div>
+
+  <!-- MASTER PASSWORD LOCK SCREEN -->
+  <div id="lock-screen" class="lock-screen hidden">
+    <div class="lock-card">
+      <div class="brand-logo" style="width:44px;height:44px;font-size:18px;margin:0 auto;">&gt;_</div>
+      <h2 style="font-size:18px;">AuraTerm заблокирован</h2>
+      <p style="font-size:12.5px;color:var(--text-muted);">Введите мастер-пароль для расшифровки портативного хранилища.</p>
+      <input id="unlock-input" type="password" class="input" placeholder="Мастер-пароль..." />
+      <div id="unlock-error" style="color:var(--danger);font-size:12px;display:none;"></div>
+      <button id="btn-unlock" class="btn btn-primary" style="height:36px;">Разблокировать</button>
+    </div>
+  </div>
+
+  <!-- TOASTS -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="vendor/xterm.min.js"></script>
+  <script src="vendor/addon-fit.min.js"></script>
+  <script src="vendor/addon-search.min.js"></script>
+  <script src="vendor/addon-web-links.min.js"></script>
+  <script src="themes.js"></script>
+  <script src="help_docs.js"></script>
+  <script src="modals.js"></script>
+  <script src="sftp_monitor.js"></script>
+  <!-- [EXPERIMENTAL_ONU_PORTS] Remove this line to disable/remove ONU module -->
+  <script src="exp_onu_ports.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

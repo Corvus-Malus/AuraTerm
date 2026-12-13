@@ -1,0 +1,30 @@
+# Build & IDE outputs
+bin/
+obj/
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Portable runtime builds, previews & user data
+Portable/
+DesignPreview/
+data/
+logs/
+webview2/
+
+# Secrets, encrypted vaults & personal exports
+vault.json
+.vault.key
+*.auraterm.json
+*.key
+*.pem
+*.ppk
+*.log
+
+# OS junk
+Thumbs.db
+Desktop.ini
+.DS_Store
