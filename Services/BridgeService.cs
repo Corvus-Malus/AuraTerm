@@ -220,11 +220,73 @@ public class BridgeService
             macros = _storage.Data.Macros,
             recentHosts = _storage.Data.RecentHosts,
             serialPorts = SessionManager.ListSerialPorts(),
+            availableShells = DetectAvailableShells(),
             dataDirectory = _storage.DataDirectory,
+            isDetachedWindow = !string.IsNullOrWhiteSpace(_initialConnectJson),
             initialConnect = string.IsNullOrWhiteSpace(_initialConnectJson)
                 ? (object?)null
                 : JsonSerializer.Deserialize<JsonElement>(_initialConnectJson)
         };
+    }
+
+    private static List<object> DetectAvailableShells()
+    {
+        var list = new List<object>();
+
+        static string? FindInPath(string exe)
+        {
+            try
+            {
+                var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+                foreach (var dir in pathEnv.Split(';', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var full = Path.Combine(dir.Trim(), exe);
+                    if (File.Exists(full)) return full;
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        // 1. Always available on Windows
+        list.Add(new { id = "powershell", name = "Windows PowerShell", badge = "PS", color = "#4F8CFF", command = "powershell.exe" });
+        list.Add(new { id = "cmd", name = "Командная строка (CMD)", badge = "CMD", color = "#94A3B8", command = "cmd.exe" });
+
+        // 2. PowerShell 7+ (pwsh)
+        string? pwsh = FindInPath("pwsh.exe");
+        if (pwsh == null)
+        {
+            var pf7 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe");
+            if (File.Exists(pf7)) pwsh = pf7;
+        }
+        if (pwsh != null)
+        {
+            list.Add(new { id = "pwsh", name = "PowerShell 7", badge = "PS7", color = "#5AC8FA", command = "pwsh.exe" });
+        }
+
+        // 3. Git Bash
+        string[] gitCandidates =
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "bin", "bash.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Git", "bin", "bash.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "bin", "bash.exe")
+        };
+        var gitBash = gitCandidates.FirstOrDefault(File.Exists);
+        if (gitBash != null)
+        {
+            list.Add(new { id = "git-bash", name = "Git Bash", badge = "GIT", color = "#F2994A", command = $"\"{gitBash}\" -i -l" });
+        }
+
+        // 4. WSL (Default / Bash / Zsh)
+        var wslExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "wsl.exe");
+        if (File.Exists(wslExe))
+        {
+            list.Add(new { id = "wsl", name = "WSL (Default)", badge = "WSL", color = "#34C77B", command = "wsl.exe" });
+            list.Add(new { id = "wsl-bash", name = "Bash Shell (WSL)", badge = "BASH", color = "#30D158", command = "wsl.exe -e bash" });
+            list.Add(new { id = "wsl-zsh", name = "Zsh Shell (WSL)", badge = "ZSH", color = "#B47CFF", command = "wsl.exe -e zsh" });
+        }
+
+        return list;
     }
 
     private object HandleUnlockVault(JsonElement payload)

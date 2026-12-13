@@ -50,6 +50,7 @@
     macros: [],
     recentHosts: [],
     serialPorts: [],
+    availableShells: [],
     dataDirectory: '',
     tabs: [],           // { id, title, tree: SplitNode, activeSessionId, broadcast: false, maximizedSessionId: null }
     activeTabId: null,
@@ -1143,6 +1144,88 @@
     return null;
   }
 
+  let activeShellPickerEl = null;
+  function closeShellPickerMenu() {
+    if (activeShellPickerEl) {
+      activeShellPickerEl.remove();
+      activeShellPickerEl = null;
+    }
+  }
+
+  function openShellPickerMenu(anchorEl) {
+    if (activeShellPickerEl && activeShellPickerEl._anchor === anchorEl) {
+      closeShellPickerMenu();
+      return;
+    }
+    closeShellPickerMenu();
+
+    const shells = state.availableShells && state.availableShells.length
+      ? state.availableShells
+      : [
+          { id: 'powershell', name: 'Windows PowerShell', badge: 'PS', color: '#4F8CFF', command: 'powershell.exe' },
+          { id: 'cmd', name: 'Командная строка (CMD)', badge: 'CMD', color: '#94A3B8', command: 'cmd.exe' }
+        ];
+    const defCmd = (state.settings.defaultShell || 'powershell.exe').trim().toLowerCase();
+
+    const menu = document.createElement('div');
+    menu.className = 'shell-picker-menu';
+    menu._anchor = anchorEl;
+    menu.innerHTML = `<div class="shell-picker-head">Выберите локальную оболочку</div>` + shells.map((sh, i) => {
+      const isDef = (sh.command || '').trim().toLowerCase() === defCmd;
+      return `
+        <div class="shell-picker-item" data-sidx="${i}" title="${esc(sh.command)}">
+          <span class="shell-picker-badge" style="background:${esc(sh.color)}22;color:${esc(sh.color)};">${esc(sh.badge || 'SH')}</span>
+          <span class="shell-picker-name">${esc(sh.name)}</span>
+          ${isDef ? '<span class="shell-picker-def">осн.</span>' : ''}
+          <button type="button" class="shell-picker-act" data-sact="split" title="Открыть рядом (сплит справа)">◫</button>
+          <button type="button" class="shell-picker-act ${isDef ? 'is-def' : ''}" data-sact="def" title="Сделать оболочкой по умолчанию">${isDef ? '★' : '☆'}</button>
+        </div>
+      `;
+    }).join('');
+
+    document.body.appendChild(menu);
+    activeShellPickerEl = menu;
+
+    const rect = anchorEl.getBoundingClientRect();
+    const mw = menu.offsetWidth || 276;
+    const mh = menu.offsetHeight || 220;
+    const left = Math.min(Math.max(8, rect.left), window.innerWidth - mw - 10);
+    const top = (rect.bottom + 6 + mh > window.innerHeight) ? Math.max(8, rect.top - mh - 6) : rect.bottom + 6;
+    menu.style.left = left + 'px';
+    menu.style.top = top + 'px';
+
+    menu.querySelectorAll('.shell-picker-item').forEach(row => {
+      const sh = shells[Number(row.dataset.sidx)];
+      row.onclick = e => {
+        const actBtn = e.target.closest('[data-sact]');
+        if (actBtn) {
+          e.stopPropagation();
+          const act = actBtn.dataset.sact;
+          if (act === 'split') {
+            closeShellPickerMenu();
+            openConnection({ protocol: 'Local', shellCommand: sh.command, host: sh.name }, 'split-h');
+          } else if (act === 'def') {
+            state.settings.defaultShell = sh.command;
+            saveSettingsDebounced();
+            toast(`Оболочка по умолчанию: ${sh.name}`, 'success');
+            closeShellPickerMenu();
+          }
+          return;
+        }
+        closeShellPickerMenu();
+        openConnection({ protocol: 'Local', shellCommand: sh.command, host: sh.name }, 'tab');
+      };
+    });
+
+    const onOutside = ev => {
+      if (!menu.contains(ev.target) && !anchorEl.contains(ev.target)) {
+        closeShellPickerMenu();
+        document.removeEventListener('mousedown', onOutside, true);
+      }
+    };
+    setTimeout(() => document.addEventListener('mousedown', onOutside, true), 0);
+  }
+
   function renderTabs() {
     const strip = document.getElementById('tab-strip');
     strip.innerHTML = '';
@@ -1206,9 +1289,28 @@
     addBtn.className = 'icon-btn';
     addBtn.style.height = '26px';
     addBtn.textContent = '＋';
-    addBtn.title = 'Новая локальная вкладка (Ctrl+T)';
+    addBtn.title = 'Новая локальная вкладка (Ctrl+T) · ПКМ — выбрать оболочку';
     addBtn.onclick = () => openConnection({ protocol: 'Local' }, 'tab');
+    addBtn.oncontextmenu = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      openShellPickerMenu(addBtn);
+    };
     strip.appendChild(addBtn);
+
+    const shellDropBtn = document.createElement('button');
+    shellDropBtn.className = 'icon-btn';
+    shellDropBtn.style.height = '26px';
+    shellDropBtn.style.minWidth = '22px';
+    shellDropBtn.style.padding = '0 5px';
+    shellDropBtn.style.fontSize = '0.72rem';
+    shellDropBtn.textContent = '▾';
+    shellDropBtn.title = 'Выбрать оболочку (PowerShell, CMD, Git Bash, WSL, Zsh…)';
+    shellDropBtn.onclick = e => {
+      e.stopPropagation();
+      openShellPickerMenu(shellDropBtn);
+    };
+    strip.appendChild(shellDropBtn);
 
     // Sync broadcast & layout mode buttons active state
     const activeTab = getActiveTab();
@@ -3074,7 +3176,17 @@
     }
     if (data.recentHosts) state.recentHosts = data.recentHosts;
     if (data.serialPorts) state.serialPorts = data.serialPorts;
+    if (Array.isArray(data.availableShells) && data.availableShells.length) {
+      state.availableShells = data.availableShells;
+    }
     if (data.dataDirectory) state.dataDirectory = data.dataDirectory;
+    if (data.isDetachedWindow) {
+      const appEl = document.getElementById('app');
+      if (appEl) appEl.classList.add('detached-mode');
+      const brandSpan = document.querySelector('#drag-brand span');
+      const initHost = data.initialConnect?.host || data.initialConnect?.title || '';
+      if (brandSpan && initHost) brandSpan.textContent = `AuraTerm · ${initHost}`;
+    }
 
     applyTheme(state.settings.themeId);
     syncSettingsUI();
@@ -3622,7 +3734,10 @@
         });
       };
     }
-    document.getElementById('btn-quick-local').onclick = () => openConnection({ protocol: 'Local' }, 'tab');
+    document.getElementById('btn-quick-local').onclick = e => {
+      e.stopPropagation();
+      openShellPickerMenu(e.currentTarget);
+    };
     document.getElementById('search-bookmarks').oninput = renderBookmarks;
 
     document.getElementById('btn-add-subnet').onclick = () => window.AuraModals.openSubnetRuleModal(appApi);

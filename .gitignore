@@ -11,6 +11,7 @@ obj/
 # Portable runtime builds, previews & user data
 Portable/
 DesignPreview/
+Promo/
 data/
 logs/
 webview2/

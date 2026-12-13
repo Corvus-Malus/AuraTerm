@@ -47,8 +47,42 @@ public class ConPtyTerminalSession : ITerminalSession
         _cols = Math.Max(20, request.Cols);
         _rows = Math.Max(5, request.Rows);
 
-        var exeName = Path.GetFileNameWithoutExtension(_shellCommand);
-        DisplayTitle = string.IsNullOrWhiteSpace(exeName) ? "Локальный терминал" : exeName;
+        DisplayTitle = ResolveShellTitle(_shellCommand);
+    }
+
+    private static string ResolveShellTitle(string cmd)
+    {
+        var lower = (cmd ?? "").Trim().ToLowerInvariant();
+        if (lower.Contains("git") && lower.Contains("bash")) return "Git Bash";
+        if (lower.Contains("wsl"))
+        {
+            if (lower.Contains("zsh")) return "WSL (Zsh)";
+            if (lower.Contains("bash")) return "WSL (Bash)";
+            return "WSL";
+        }
+        if (lower.Contains("pwsh")) return "PowerShell 7";
+        if (lower.Contains("powershell")) return "PowerShell";
+        if (lower.Contains("cmd.exe") || lower == "cmd") return "CMD";
+        try
+        {
+            var first = cmd.Trim();
+            if (first.StartsWith('"'))
+            {
+                int endQ = first.IndexOf('"', 1);
+                if (endQ > 1) first = first.Substring(1, endQ - 1);
+            }
+            else
+            {
+                int sp = first.IndexOf(' ');
+                if (sp > 0) first = first.Substring(0, sp);
+            }
+            var exeName = Path.GetFileNameWithoutExtension(first);
+            return string.IsNullOrWhiteSpace(exeName) ? "Локальный терминал" : exeName;
+        }
+        catch
+        {
+            return "Локальный терминал";
+        }
     }
 
     public Task ConnectAsync(CancellationToken ct = default)
