@@ -1307,7 +1307,10 @@
     const addBtn = document.createElement('button');
     addBtn.className = 'icon-btn';
     addBtn.style.height = '26px';
-    addBtn.textContent = '＋';
+    addBtn.style.minWidth = '28px';
+    addBtn.style.padding = '0 6px';
+    addBtn.style.color = 'var(--text)';
+    addBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" style="width:15px;height:15px;"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
     addBtn.title = 'Новая локальная вкладка (Ctrl+T) · ПКМ — выбрать оболочку';
     addBtn.onclick = () => openConnection({ protocol: 'Local' }, 'tab');
     addBtn.oncontextmenu = e => {
