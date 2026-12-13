@@ -304,10 +304,15 @@
       const scale = parseFloat(state.settings.uiScale) || 1.0;
       const effectiveW = tb.clientWidth;
       const avail = effectiveW - varW;
-      const t1 = Math.round((state.settings.compactMode ? 820 : 940) * Math.max(1, scale * 0.95));
-      const t2 = Math.round((state.settings.compactMode ? 650 : 740) * Math.max(1, scale * 0.95));
-      tb.classList.toggle('tb-tight-1', avail < t1);
-      tb.classList.toggle('tb-tight-2', avail < t2);
+      const t1 = Math.round((state.settings.compactMode ? 900 : 1040) * Math.max(1, scale));
+      const t2 = Math.round((state.settings.compactMode ? 700 : 810) * Math.max(1, scale));
+      const wantT1 = avail < t1;
+      const wantT2 = avail < t2;
+      tb.classList.toggle('tb-tight-1', wantT1);
+      tb.classList.toggle('tb-tight-2', wantT2);
+      // Safety net at high UI scales / large UI fonts: if anything would still overflow titlebar, collapse labels immediately
+      if (!wantT1 && tb.scrollWidth > tb.clientWidth + 2) tb.classList.add('tb-tight-1');
+      if (!wantT2 && tb.scrollWidth > tb.clientWidth + 2) tb.classList.add('tb-tight-2');
     }
   }
 

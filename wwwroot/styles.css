@@ -125,6 +125,8 @@ html, body {
   align-items: center;
   justify-content: center;
   gap: 7px;
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 0.96rem;
   font-weight: 500;
   font-family: var(--font-ui);
