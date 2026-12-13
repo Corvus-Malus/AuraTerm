@@ -2080,13 +2080,15 @@ window.AuraModals = (() => {
           <div class="setting-row-card">
             <div class="setting-row-info">
               <div class="setting-row-title">Масштаб кнопок и интерфейса</div>
-              <div class="setting-row-desc">Плавная регулировка 85% – 135% (применяется при отпускании ползунка или кнопками − / +; клик по % сбрасывает на 100%).</div>
+              <div class="setting-row-desc">Выбор масштаба от 85% до 135% с шагом 5% (не влияет на чёткость шрифта терминала).</div>
             </div>
-            <div class="setting-row-ctrl" style="gap:6px;">
-              <button type="button" class="mini-btn" id="sw-ui-scale-dec" title="Уменьшить на 5%">−</button>
-              <input type="range" id="sw-ui-scale" min="85" max="135" step="5" value="${curScalePct}" style="flex:1;" />
-              <button type="button" class="mini-btn" id="sw-ui-scale-inc" title="Увеличить на 5%">+</button>
-              <span id="sw-ui-scale-val" title="Нажмите для сброса на 100%" style="font-family:var(--font-mono);min-width:44px;text-align:right;cursor:pointer;color:var(--accent);font-weight:600;">${curScalePct}%</span>
+            <div class="setting-row-ctrl">
+              <select id="sw-ui-scale">
+                ${[85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135].map(pct => {
+                  const lbl = pct === 100 ? '100% (Стандартный)' : pct === 95 ? '95% (Компактный)' : pct === 115 ? '115% (Крупный)' : `${pct}%`;
+                  return `<option value="${pct / 100}" ${curScalePct === pct ? 'selected' : ''}>${lbl}</option>`;
+                }).join('')}
+              </select>
             </div>
           </div>
           <div class="setting-row-card">
@@ -2166,24 +2168,10 @@ window.AuraModals = (() => {
           app.toast(`${tr('langChangedToast', 'Язык:')} ${chosen ? chosen.native : s.language}`, 'success');
         };
         document.getElementById('sw-compact-mode').onchange = e => { s.compactMode = e.target.checked; persistAll(); };
-        const scaleInp = document.getElementById('sw-ui-scale');
-        const scaleVal = document.getElementById('sw-ui-scale-val');
-        const applyScalePct = pct => {
-          const clamped = Math.max(85, Math.min(135, Math.round(pct / 5) * 5));
-          s.uiScale = clamped / 100;
-          scaleInp.value = String(clamped);
-          scaleVal.textContent = clamped + '%';
+        document.getElementById('sw-ui-scale').onchange = e => {
+          s.uiScale = parseFloat(e.target.value) || 1;
           persistAll();
         };
-        // Update only the label while dragging so the scaled track never shifts under the cursor
-        scaleInp.oninput = e => {
-          const pct = parseInt(e.target.value, 10) || 100;
-          scaleVal.textContent = pct + '%';
-        };
-        scaleInp.onchange = e => applyScalePct(parseInt(e.target.value, 10) || 100);
-        document.getElementById('sw-ui-scale-dec').onclick = () => applyScalePct((parseInt(scaleInp.value, 10) || 100) - 5);
-        document.getElementById('sw-ui-scale-inc').onclick = () => applyScalePct((parseInt(scaleInp.value, 10) || 100) + 5);
-        scaleVal.onclick = () => applyScalePct(100);
         document.getElementById('sw-ui-font').onchange = e => { s.uiFontFamily = e.target.value; persistAll(); };
         document.getElementById('sw-ui-fsize').oninput = e => {
           s.uiFontSize = parseInt(e.target.value, 10) || 13;
