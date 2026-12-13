@@ -3,6 +3,7 @@ bin/
 obj/
 .vs/
 .vscode/
+.agents/
 *.user
 *.suo
 *.userosscache
@@ -12,6 +13,7 @@ obj/
 Portable/
 DesignPreview/
 Promo/
+docs/branding/
 data/
 logs/
 webview2/

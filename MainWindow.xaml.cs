@@ -19,6 +19,9 @@ public partial class MainWindow : Window
     private readonly MacroRunnerService _macroRunner;
     private readonly SftpBrowserService _sftp;
     private readonly ServerMonitorService _monitor;
+    private readonly SshTunnelService _tunnels;
+    private readonly FileServerService _fileServer;
+    private readonly SshKeyService _sshKeys;
     private readonly string? _initialConnectJson;
     private readonly string? _initialUri;
     private BridgeService? _bridge;
@@ -39,6 +42,9 @@ public partial class MainWindow : Window
         _macroRunner = new MacroRunnerService(_storage);
         _sftp = new SftpBrowserService(_sessions);
         _monitor = new ServerMonitorService(_sessions);
+        _tunnels = new SshTunnelService(_storage, _resolver);
+        _fileServer = new FileServerService(_storage);
+        _sshKeys = new SshKeyService(_storage, _resolver, _sessions);
 
         // Pre-warm WebView2 environment immediately in parallel with WPF window creation & first paint
         _ = GetOrCreateWebViewEnvAsync();
@@ -164,6 +170,9 @@ public partial class MainWindow : Window
                 _macroRunner,
                 _sftp,
                 _monitor,
+                _tunnels,
+                _fileServer,
+                _sshKeys,
                 json => Dispatcher.BeginInvoke(() =>
                 {
                     try { WebView.CoreWebView2?.PostWebMessageAsJson(json); }
@@ -322,6 +331,8 @@ public partial class MainWindow : Window
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         try { _uriPipeCts?.Cancel(); _uriPipeCts?.Dispose(); } catch { }
+        _fileServer.Dispose();
+        _tunnels.Dispose();
         _sftp.Dispose();
         _sessions.Dispose();
     }

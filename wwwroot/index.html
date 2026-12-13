@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AuraTerm</title>
   <link rel="stylesheet" href="vendor/xterm.css" />
-  <link rel="stylesheet" href="styles.css?v=20261214" />
+  <link rel="stylesheet" href="styles.css?v=20261214j" />
 </head>
 <body>
   <div id="app">
@@ -277,15 +277,17 @@
               <span class="mon-chip" id="mon-disk-chip" style="display:none;">/: <b id="mon-disk-val">—</b></span>
               <span class="mon-chip" id="mon-up-chip" style="color:var(--text-muted);">⏱ <b id="mon-up-val">—</b></span>
             </div>
-            <div class="monitor-controls" id="monitor-controls-stop">
-              <select id="mon-interval" class="mon-select" title="Интервал опроса (чем реже, тем меньше нагрузка на роутер)">
-                <option value="3">3 сек</option>
-                <option value="5" selected>5 сек</option>
-                <option value="10">10 сек</option>
-                <option value="30">30 сек</option>
-              </select>
-              <button class="mini-btn" id="mon-power-btn" title="Включить / выключить мониторинг">⏻</button>
-              <span id="mon-chevron" style="font-size:11px;color:var(--text-muted);padding:0 4px;">▲ Графики</span>
+            <div class="monitor-controls">
+              <div id="monitor-controls-stop" style="display:flex;align-items:center;gap:6px;">
+                <select id="mon-interval" class="mon-select" title="Интервал опроса (чем реже, тем меньше нагрузка на роутер)">
+                  <option value="3">3 сек</option>
+                  <option value="5" selected>5 сек</option>
+                  <option value="10">10 сек</option>
+                  <option value="30">30 сек</option>
+                </select>
+                <button class="mini-btn" id="mon-power-btn" title="Включить / выключить мониторинг">⏻</button>
+              </div>
+              <span id="mon-chevron" style="font-size:11px;color:var(--text-muted);padding:2px 6px;cursor:pointer;">▲ Графики</span>
             </div>
           </div>
 
@@ -333,6 +335,11 @@
           <div class="profile-dropdown" id="profile-dropdown" style="display:none;"></div>
         </div>
         <button class="status-toggle-btn" id="btn-compact-toggle" title="Переключить компактный режим (сжимает шапку, панели и карточки)">⊟ Компакт</button>
+        <button class="status-toggle-btn" id="btn-tunnels-status" title="Менеджер SSH-туннелей (Local -L / Remote -R / SOCKS5 -D)">🚇 Туннели</button>
+        <div class="tools-menu-wrap" style="position:relative;">
+          <button class="status-toggle-btn" id="btn-tools-status" title="Инструменты: Командная строка, TFTP/HTTP сервер, SSH-ключи, Триггеры, Config Diff">🛠 Инструменты</button>
+          <div class="tools-dropdown" id="tools-dropdown" style="display:none;"></div>
+        </div>
         <span class="status-pill" id="status-session">Готов к работе</span>
         <span class="status-pill" id="status-macro" style="display:none;color:var(--accent);"></span>
         <span class="status-pill" id="status-recording" style="display:none;color:var(--danger);font-weight:600;">● Идёт запись макроса...</span>
@@ -395,13 +402,14 @@
   <script src="vendor/addon-fit.min.js"></script>
   <script src="vendor/addon-search.min.js"></script>
   <script src="vendor/addon-web-links.min.js"></script>
-  <script src="i18n.js"></script>
+  <script src="i18n.js?v=20261214i"></script>
   <script src="themes.js"></script>
-  <script src="help_docs.js"></script>
-  <script src="modals.js?v=20261214b"></script>
+  <script src="help_docs.js?v=20261214c"></script>
+  <script src="modals.js?v=20261214k"></script>
+  <script src="pro_tools.js?v=20261214k"></script>
   <script src="sftp_monitor.js"></script>
   <!-- [EXPERIMENTAL_ONU_PORTS] Remove this line to disable/remove ONU module -->
   <script src="exp_onu_ports.js"></script>
-  <script src="app.js?v=20261214b"></script>
+  <script src="app.js?v=20261214i"></script>
 </body>
 </html>

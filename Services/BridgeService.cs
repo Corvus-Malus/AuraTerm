@@ -22,6 +22,9 @@ public class BridgeService
     private readonly MacroRunnerService _macroRunner;
     private readonly SftpBrowserService _sftp;
     private readonly ServerMonitorService _monitor;
+    private readonly SshTunnelService _tunnels;
+    private readonly FileServerService _fileServer;
+    private readonly SshKeyService _sshKeys;
     private readonly Action<string> _postJson;
     private readonly Action<string> _windowAction;
     private readonly Action<string, double?, double?>? _detachWindowAction;
@@ -35,6 +38,9 @@ public class BridgeService
         MacroRunnerService macroRunner,
         SftpBrowserService sftp,
         ServerMonitorService monitor,
+        SshTunnelService tunnels,
+        FileServerService fileServer,
+        SshKeyService sshKeys,
         Action<string> postJson,
         Action<string> windowAction,
         Action<string, double?, double?>? detachWindowAction = null,
@@ -47,6 +53,9 @@ public class BridgeService
         _macroRunner = macroRunner;
         _sftp = sftp;
         _monitor = monitor;
+        _tunnels = tunnels;
+        _fileServer = fileServer;
+        _sshKeys = sshKeys;
         _postJson = postJson;
         _windowAction = windowAction;
         _detachWindowAction = detachWindowAction;
@@ -73,6 +82,12 @@ public class BridgeService
 
         _macroRunner.MacroProgress += (sessionId, macroId, running, stepIndex, message) =>
             Emit("macroStatus", new { sessionId, macroId, running, stepIndex, message });
+
+        _tunnels.TunnelStatusChanged += (tunnelId, running, message) =>
+            Emit("tunnelStatus", new { tunnelId, running, message, statuses = _tunnels.GetStatuses() });
+
+        _fileServer.StatusChanged += status =>
+            Emit("fileServerStatus", status);
     }
 
     public async Task HandleMessageAsync(string rawJson, List<string>? droppedFilePaths = null)
@@ -108,6 +123,20 @@ public class BridgeService
                 "openLogsFolder" => HandleOpenLogsFolder(),
                 "searchSessionLogs" => HandleSearchSessionLogs(payload),
                 "readSessionLog" => HandleReadSessionLog(payload),
+                "listSessionLogs" => HandleListSessionLogs(),
+                "fileServerStatus" => _fileServer.GetStatus(),
+                "fileServerStartTftp" => HandleFileServerStartTftp(payload),
+                "fileServerStopTftp" => _fileServer.StopTftp(),
+                "fileServerStartHttp" => HandleFileServerStartHttp(payload),
+                "fileServerStopHttp" => _fileServer.StopHttp(),
+                "fileServerPickRoot" => HandleFileServerPickRoot(),
+                "fileServerOpenRoot" => HandleFileServerOpenRoot(),
+                "fileServerClearLog" => HandleFileServerClearLog(),
+                "sshKeyList" => new { keys = _sshKeys.ListKeys(), portableDir = _sshKeys.PortableKeysDirectory },
+                "sshKeyGenerate" => await HandleSshKeyGenerateAsync(payload),
+                "sshKeyDelete" => HandleSshKeyDelete(payload),
+                "sshKeyDeploy" => await HandleSshKeyDeployAsync(payload),
+                "sshKeyOpenFolder" => HandleSshKeyOpenFolder(),
                 "registerUriProtocol" => HandleRegisterUriProtocol(),
                 "unregisterUriProtocol" => HandleUnregisterUriProtocol(),
                 "openExtensionFolder" => HandleOpenExtensionFolder(),
@@ -128,6 +157,11 @@ public class BridgeService
                 "renameMacroFolder" => HandleRenameMacroFolder(payload),
                 "runMacro" => await HandleRunMacroAsync(payload),
                 "cancelMacro" => HandleCancelMacro(payload),
+                "saveTunnel" => HandleSaveTunnel(payload),
+                "deleteTunnel" => HandleDeleteTunnel(payload),
+                "startTunnel" => await HandleStartTunnelAsync(payload),
+                "stopTunnel" => HandleStopTunnel(payload),
+                "getTunnelStatuses" => new { statuses = _tunnels.GetStatuses() },
                 "openSession" => await HandleOpenSessionAsync(payload),
                 "launchExternal" => HandleLaunchExternal(payload),
                 "sendInput" => await HandleSendInputAsync(payload),
@@ -204,6 +238,8 @@ public class BridgeService
                 b.Notes,
                 b.PostLoginMacroId,
                 b.PostLoginMacroDelayMs,
+                b.JumpHostBookmarkId,
+                b.AutoReconnectMode,
                 b.SerialBaudRate,
                 b.SerialDataBits,
                 b.SerialParity,
@@ -230,6 +266,8 @@ public class BridgeService
                 r.ProfileId
             }).ToList(),
             macros = _storage.Data.Macros,
+            tunnels = _storage.Data.Tunnels,
+            tunnelStatuses = _tunnels.GetStatuses(),
             recentHosts = _storage.Data.RecentHosts,
             serialPorts = SessionManager.ListSerialPorts(),
             availableShells = DetectAvailableShells(),
@@ -863,6 +901,9 @@ public class BridgeService
         bm.Notes = payload.TryGetProperty("notes", out var nEl) ? (nEl.GetString() ?? "") : "";
         bm.PostLoginMacroId = payload.TryGetProperty("postLoginMacroId", out var pmEl) ? (pmEl.GetString() ?? "") : "";
         bm.PostLoginMacroDelayMs = payload.TryGetProperty("postLoginMacroDelayMs", out var pdEl) && pdEl.TryGetInt32(out int pd) ? pd : 700;
+        bm.JumpHostBookmarkId = payload.TryGetProperty("jumpHostBookmarkId", out var jhEl) ? (jhEl.GetString() ?? "") : "";
+        if (bm.JumpHostBookmarkId == bm.Id) bm.JumpHostBookmarkId = "";
+        bm.AutoReconnectMode = payload.TryGetProperty("autoReconnectMode", out var arEl) ? (arEl.GetString() ?? "") : "";
         if (payload.TryGetProperty("profileId", out var bmProfEl))
             bm.ProfileId = bmProfEl.GetString() ?? "";
         else if (isNew && string.IsNullOrEmpty(bm.ProfileId))
@@ -1266,6 +1307,58 @@ public class BridgeService
         return new { cancelled = true };
     }
 
+    private object HandleSaveTunnel(JsonElement payload)
+    {
+        var incoming = JsonSerializer.Deserialize<SshTunnelRule>(payload.GetRawText(), JsonOptions)
+            ?? throw new ArgumentException("Некорректные данные туннеля.");
+
+        if (string.IsNullOrWhiteSpace(incoming.Name))
+            throw new ArgumentException("Укажите название туннеля.");
+        if (string.IsNullOrWhiteSpace(incoming.SshBookmarkId))
+            throw new ArgumentException("Выберите SSH-сервер (закладку) для туннеля.");
+        if (string.IsNullOrWhiteSpace(incoming.Id))
+            incoming.Id = Guid.NewGuid().ToString("N");
+        if (string.IsNullOrWhiteSpace(incoming.ProfileId))
+            incoming.ProfileId = _storage.Data.Settings.ActiveProfileId ?? "default";
+        if (string.IsNullOrWhiteSpace(incoming.BindHost))
+            incoming.BindHost = "127.0.0.1";
+        if (string.IsNullOrWhiteSpace(incoming.RemoteHost))
+            incoming.RemoteHost = "127.0.0.1";
+        incoming.LocalPort = Math.Clamp(incoming.LocalPort, 1, 65535);
+        incoming.RemotePort = Math.Clamp(incoming.RemotePort, 1, 65535);
+
+        int idx = _storage.Data.Tunnels.FindIndex(t => t.Id == incoming.Id);
+        if (idx >= 0)
+            _storage.Data.Tunnels[idx] = incoming;
+        else
+            _storage.Data.Tunnels.Add(incoming);
+
+        _storage.Save();
+        return BuildStatePayload();
+    }
+
+    private object HandleDeleteTunnel(JsonElement payload)
+    {
+        var id = payload.GetProperty("id").GetString() ?? "";
+        _tunnels.StopTunnel(id);
+        _storage.Data.Tunnels.RemoveAll(t => t.Id == id);
+        _storage.Save();
+        return BuildStatePayload();
+    }
+
+    private async Task<object> HandleStartTunnelAsync(JsonElement payload)
+    {
+        var id = payload.GetProperty("id").GetString() ?? "";
+        return await _tunnels.StartTunnelAsync(id);
+    }
+
+    private object HandleStopTunnel(JsonElement payload)
+    {
+        var id = payload.GetProperty("id").GetString() ?? "";
+        _tunnels.StopTunnel(id);
+        return new { stopped = true, tunnelId = id, statuses = _tunnels.GetStatuses() };
+    }
+
     private object HandleLaunchExternal(JsonElement payload)
     {
         var req = JsonSerializer.Deserialize<ConnectRequest>(payload.GetRawText(), JsonOptions)
@@ -1350,6 +1443,8 @@ public class BridgeService
             ?? new ConnectRequest();
 
         var (sessionId, title, creds) = await _sessions.OpenSessionAsync(req);
+        if (req.Protocol == ProtocolType.Ssh && !string.IsNullOrWhiteSpace(req.BookmarkId))
+            _tunnels.AutoStartForBookmark(req.BookmarkId);
         return new
         {
             sessionId,
@@ -1605,6 +1700,116 @@ public class BridgeService
             UseShellExecute = true
         });
         return new { opened = true, path = extDir };
+    }
+
+    private object HandleListSessionLogs()
+    {
+        var dir = _sessions.GetLogsDirectory();
+        var files = new List<object>();
+        try
+        {
+            if (Directory.Exists(dir))
+            {
+                foreach (var fi in new DirectoryInfo(dir).GetFiles("*.log").OrderByDescending(f => f.LastWriteTimeUtc).Take(60))
+                {
+                    files.Add(new { name = fi.Name, size = fi.Length, modified = fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm") });
+                }
+            }
+        }
+        catch { }
+        return new { logsDir = dir, files };
+    }
+
+    private object HandleFileServerStartTftp(JsonElement payload)
+    {
+        int port = payload.TryGetProperty("port", out var pEl) && pEl.TryGetInt32(out int p) ? p : 69;
+        bool allowUpload = !payload.TryGetProperty("allowUpload", out var uEl) || uEl.GetBoolean();
+        string? rootDir = payload.TryGetProperty("rootDirectory", out var rEl) ? rEl.GetString() : null;
+        return _fileServer.StartTftp(port, allowUpload, rootDir);
+    }
+
+    private object HandleFileServerStartHttp(JsonElement payload)
+    {
+        int port = payload.TryGetProperty("port", out var pEl) && pEl.TryGetInt32(out int p) ? p : 8080;
+        string? rootDir = payload.TryGetProperty("rootDirectory", out var rEl) ? rEl.GetString() : null;
+        return _fileServer.StartHttp(port, rootDir);
+    }
+
+    private object HandleFileServerPickRoot()
+    {
+        string? picked = null;
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive)
+                        ?? Application.Current.MainWindow;
+            Directory.CreateDirectory(_fileServer.RootDirectory);
+            var dlg = new OpenFolderDialog
+            {
+                Title = "Выберите корневую папку для TFTP / HTTP сервера",
+                InitialDirectory = _fileServer.RootDirectory
+            };
+            bool? ok = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            if (ok == true) picked = dlg.FolderName;
+        });
+        if (!string.IsNullOrWhiteSpace(picked))
+            _fileServer.SetRootDirectory(picked);
+        return _fileServer.GetStatus();
+    }
+
+    private object HandleFileServerOpenRoot()
+    {
+        Directory.CreateDirectory(_fileServer.RootDirectory);
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = $"\"{_fileServer.RootDirectory}\"",
+            UseShellExecute = true
+        });
+        return new { opened = true, path = _fileServer.RootDirectory };
+    }
+
+    private object HandleFileServerClearLog()
+    {
+        _fileServer.ClearLogs();
+        return _fileServer.GetStatus();
+    }
+
+    private async Task<object> HandleSshKeyGenerateAsync(JsonElement payload)
+    {
+        string name = payload.TryGetProperty("name", out var nEl) ? (nEl.GetString() ?? "") : "";
+        string alg = payload.TryGetProperty("algorithm", out var aEl) ? (aEl.GetString() ?? "ed25519") : "ed25519";
+        string comment = payload.TryGetProperty("comment", out var cEl) ? (cEl.GetString() ?? "") : "";
+        string passphrase = payload.TryGetProperty("passphrase", out var pEl) ? (pEl.GetString() ?? "") : "";
+        var key = await _sshKeys.GenerateKeyAsync(name, alg, comment, passphrase);
+        return new { created = key, keys = _sshKeys.ListKeys(), portableDir = _sshKeys.PortableKeysDirectory };
+    }
+
+    private object HandleSshKeyDelete(JsonElement payload)
+    {
+        string path = payload.GetProperty("privateKeyPath").GetString() ?? "";
+        bool deleted = _sshKeys.DeletePortableKey(path);
+        return new { deleted, keys = _sshKeys.ListKeys(), portableDir = _sshKeys.PortableKeysDirectory };
+    }
+
+    private async Task<object> HandleSshKeyDeployAsync(JsonElement payload)
+    {
+        string pubKey = payload.TryGetProperty("publicKey", out var kEl) ? (kEl.GetString() ?? "") : "";
+        string? sessionId = payload.TryGetProperty("sessionId", out var sEl) ? sEl.GetString() : null;
+        string? bookmarkId = payload.TryGetProperty("bookmarkId", out var bEl) ? bEl.GetString() : null;
+        string message = await _sshKeys.DeployKeyAsync(pubKey, sessionId, bookmarkId);
+        return new { ok = true, message };
+    }
+
+    private object HandleSshKeyOpenFolder()
+    {
+        Directory.CreateDirectory(_sshKeys.PortableKeysDirectory);
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = $"\"{_sshKeys.PortableKeysDirectory}\"",
+            UseShellExecute = true
+        });
+        return new { opened = true, path = _sshKeys.PortableKeysDirectory };
     }
 
     private void Emit(string type, object payload)

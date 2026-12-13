@@ -36,7 +36,11 @@
       themeId: 'apple-termius-dark',
       fontFamily: "'Cascadia Mono', Consolas, monospace",
       fontSize: 14,
+      terminalFontWeight: '400',
+      terminalItalic: false,
+      letterSpacing: 0,
       lineHeight: 1.25,
+      roundedWindowCorners: true,
       cursorStyle: 'bar',
       cursorBlink: true,
       scrollback: 10000,
@@ -48,6 +52,8 @@
     bookmarks: [],
     subnetRules: [],
     macros: [],
+    tunnels: [],
+    tunnelStatuses: {},
     recentHosts: [],
     serialPorts: [],
     availableShells: [],
@@ -205,11 +211,34 @@
     applyUiAppearance();
 
     // Live-update all open xterm instances
+    let fw = state.settings.terminalFontWeight;
+    try { if (!fw) fw = localStorage.getItem('auraterm_term_font_weight') || '400'; } catch { fw = fw || '400'; }
+    let ls = state.settings.letterSpacing;
+    try {
+      if (ls === undefined || ls === null) {
+        const lsVal = localStorage.getItem('auraterm_term_letter_spacing');
+        ls = lsVal !== null ? parseFloat(lsVal) : 0;
+      }
+    } catch { ls = 0; }
+    let isItalic = state.settings.terminalItalic;
+    try {
+      if (isItalic === undefined) {
+        const itVal = localStorage.getItem('auraterm_term_italic');
+        isItalic = itVal === '1';
+      }
+    } catch { isItalic = false; }
+    const appRoot = document.getElementById('app');
+    if (appRoot) appRoot.classList.toggle('term-italic', !!isItalic);
+
+    const fwBold = (fw === '700' || fw === 'bold') ? '800' : '700';
     state.sessions.forEach(s => {
       s.term.options.theme = { ...resolvedTerm };
       s.term.options.fontFamily = state.settings.fontFamily;
       s.term.options.fontSize = state.settings.fontSize;
+      s.term.options.fontWeight = fw;
+      s.term.options.fontWeightBold = fwBold;
       s.term.options.lineHeight = state.settings.lineHeight || 1.25;
+      s.term.options.letterSpacing = Number.isFinite(Number(ls)) ? Number(ls) : 0;
       s.term.options.cursorStyle = state.settings.cursorStyle || 'bar';
       s.term.options.cursorBlink = !!state.settings.cursorBlink;
       fitSession(s.id, true);
@@ -221,6 +250,43 @@
     const theme = all.find(t => t.id === themeId) || window.AURATERM_THEMES[0];
     try { localStorage.setItem('auraterm_last_theme', theme.id); } catch {}
     applyThemeObject(theme);
+  }
+
+  let tooltipObserver = null;
+  function stripTooltipsIn(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (root.hasAttribute('title')) {
+      root.setAttribute('data-aura-title', root.getAttribute('title'));
+      root.removeAttribute('title');
+    }
+    root.querySelectorAll('[title]').forEach(el => {
+      el.setAttribute('data-aura-title', el.getAttribute('title'));
+      el.removeAttribute('title');
+    });
+  }
+  function applyTooltipsSetting(enabled) {
+    if (enabled) {
+      if (tooltipObserver) { tooltipObserver.disconnect(); tooltipObserver = null; }
+      document.querySelectorAll('[data-aura-title]').forEach(el => {
+        el.setAttribute('title', el.getAttribute('data-aura-title'));
+        el.removeAttribute('data-aura-title');
+      });
+    } else {
+      stripTooltipsIn(document.body);
+      if (!tooltipObserver) {
+        tooltipObserver = new MutationObserver(muts => {
+          for (const m of muts) {
+            if (m.type === 'attributes' && m.attributeName === 'title' && m.target.hasAttribute('title')) {
+              m.target.setAttribute('data-aura-title', m.target.getAttribute('title'));
+              m.target.removeAttribute('title');
+            } else if (m.type === 'childList') {
+              m.addedNodes.forEach(n => { if (n.nodeType === 1) stripTooltipsIn(n); });
+            }
+          }
+        });
+        tooltipObserver.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
+      }
+    }
   }
 
   function applyUiAppearance() {
@@ -290,6 +356,16 @@
         }
       } catch {}
       appEl.classList.toggle('tab-accent-active', tabAccent);
+
+      let showTips = state.settings.showTooltips !== false;
+      try {
+        const lsTips = localStorage.getItem('auraterm_show_tooltips');
+        if (state.settings.showTooltips === undefined && lsTips !== null) {
+          showTips = lsTips !== '0';
+          state.settings.showTooltips = showTips;
+        }
+      } catch {}
+      applyTooltipsSetting(showTips);
     }
     const cmpBtn = document.getElementById('btn-compact-toggle');
     if (cmpBtn) {
@@ -454,10 +530,22 @@
 
   // ==================== TERMINAL SESSION LIFECYCLE & REFLOW ====================
   function createTerminalEntry(sessionId, req) {
+    let initFw = state.settings.terminalFontWeight;
+    try { if (!initFw) initFw = localStorage.getItem('auraterm_term_font_weight') || '400'; } catch { initFw = initFw || '400'; }
+    let initLs = state.settings.letterSpacing;
+    try {
+      if (initLs === undefined || initLs === null) {
+        const v = localStorage.getItem('auraterm_term_letter_spacing');
+        initLs = v !== null ? parseFloat(v) : 0;
+      }
+    } catch { initLs = 0; }
     const term = new Terminal({
       fontFamily: state.settings.fontFamily || "'Cascadia Mono', Consolas, monospace",
       fontSize: state.settings.fontSize || 14,
+      fontWeight: initFw,
+      fontWeightBold: (initFw === '700' || initFw === 'bold') ? '800' : '700',
       lineHeight: state.settings.lineHeight || 1.25,
+      letterSpacing: Number.isFinite(Number(initLs)) ? Number(initLs) : 0,
       cursorStyle: state.settings.cursorStyle || 'bar',
       cursorBlink: !!state.settings.cursorBlink,
       scrollback: state.settings.scrollback || 10000,
@@ -524,6 +612,7 @@
         <button class="mini-btn" data-s="next" title="Следующее">↓</button>
         <button class="mini-btn" data-s="close">✕</button>
       </div>
+      <div class="pane-reconnect-banner" style="display:none;"></div>
       <div class="pane-xterm-host"></div>
     `;
 
@@ -688,6 +777,13 @@
       if (matchesHotkey(ev, 'commandPalette')) {
         ev.preventDefault();
         openCommandPalette();
+        return false;
+      }
+
+      // Floating Compose Bar (default Alt+C)
+      if (matchesHotkey(ev, 'composeBar')) {
+        ev.preventDefault();
+        window.AuraProTools?.toggleComposeBar(appApi);
         return false;
       }
 
@@ -958,9 +1054,79 @@
     }
   }
 
+  function cancelAutoReconnect(sessionId) {
+    const entry = state.sessions.get(sessionId);
+    if (!entry) return;
+    if (entry._reconnTimer) {
+      clearInterval(entry._reconnTimer);
+      entry._reconnTimer = null;
+    }
+    const banner = entry.wrapperEl?.querySelector('.pane-reconnect-banner');
+    if (banner) {
+      banner.style.display = 'none';
+      banner.innerHTML = '';
+    }
+  }
+
+  function shouldAutoReconnect(entry) {
+    if (!entry || entry._manualClose) return false;
+    const proto = String(entry.req?.protocol || entry.protocol || '').toLowerCase();
+    if (!['ssh', 'telnet', 'rawtcp', 'serial'].includes(proto)) return false;
+    if (!entry._everConnected) return false;
+    const bm = entry.req?.bookmarkId ? state.bookmarks.find(b => b.id === entry.req.bookmarkId) : null;
+    if (bm && bm.autoReconnectMode === 'off') return false;
+    if (bm && bm.autoReconnectMode === 'on') return true;
+    return state.settings.autoReconnectEnabled !== false;
+  }
+
+  function scheduleAutoReconnect(sessionId) {
+    const entry = state.sessions.get(sessionId);
+    if (!entry || !shouldAutoReconnect(entry)) return;
+    const maxAttempts = Math.max(1, Number(state.settings.autoReconnectMaxAttempts) || 5);
+    const delaySec = Math.max(2, Number(state.settings.autoReconnectDelaySec) || 5);
+    entry._reconnAttempts = (entry._reconnAttempts || 0) + 1;
+    if (entry._reconnAttempts > maxAttempts) {
+      cancelAutoReconnect(sessionId);
+      const banner = entry.wrapperEl?.querySelector('.pane-reconnect-banner');
+      if (banner) {
+        banner.innerHTML = `<span>⚠ Попытки авто-реконнекта (${maxAttempts}) исчерпаны</span><button class="btn btn-primary" data-rc="now">Повторить</button><button class="btn" data-rc="dismiss">✕</button>`;
+        banner.style.display = 'flex';
+        banner.querySelector('[data-rc="now"]').onclick = () => { entry._reconnAttempts = 0; reconnectSession(sessionId); };
+        banner.querySelector('[data-rc="dismiss"]').onclick = () => { banner.style.display = 'none'; };
+      }
+      return;
+    }
+
+    cancelAutoReconnect(sessionId);
+    let left = delaySec;
+    const banner = entry.wrapperEl?.querySelector('.pane-reconnect-banner');
+    const paint = () => {
+      if (!banner) return;
+      banner.innerHTML = `
+        <span>🔄 Связь прервана • Переподключение через <b>${left}с</b> (${entry._reconnAttempts}/${maxAttempts})</span>
+        <button class="btn btn-primary" data-rc="now">Сейчас</button>
+        <button class="btn" data-rc="cancel">Отмена</button>
+      `;
+      banner.style.display = 'flex';
+      banner.querySelector('[data-rc="now"]').onclick = () => { cancelAutoReconnect(sessionId); reconnectSession(sessionId); };
+      banner.querySelector('[data-rc="cancel"]').onclick = () => { entry._reconnAttempts = 0; cancelAutoReconnect(sessionId); };
+    };
+    paint();
+    entry._reconnTimer = setInterval(() => {
+      left--;
+      if (left <= 0) {
+        cancelAutoReconnect(sessionId);
+        reconnectSession(sessionId);
+      } else {
+        paint();
+      }
+    }, 1000);
+  }
+
   async function reconnectSession(sessionId) {
     const entry = state.sessions.get(sessionId);
     if (!entry) return;
+    cancelAutoReconnect(sessionId);
     entry.term.write('\r\n\x1b[36m[Переподключение...]\x1b[0m\r\n');
     const cols = entry.term.cols || 120;
     const rows = entry.term.rows || 32;
@@ -970,6 +1136,9 @@
   function closePane(sessionId) {
     const entry = state.sessions.get(sessionId);
     if (entry) {
+      entry._manualClose = true;
+      cancelAutoReconnect(sessionId);
+      window.AuraProTools?.clearSessionBuffer(sessionId);
       try { entry.resizeObserver?.disconnect(); } catch {}
       try { entry.term.dispose(); } catch {}
       state.sessions.delete(sessionId);
@@ -1012,6 +1181,9 @@
     ids.forEach(id => {
       const entry = state.sessions.get(id);
       if (entry) {
+        entry._manualClose = true;
+        cancelAutoReconnect(id);
+        window.AuraProTools?.clearSessionBuffer(id);
         try { entry.resizeObserver?.disconnect(); } catch {}
         try { entry.term.dispose(); } catch {}
         state.sessions.delete(id);
@@ -1818,6 +1990,11 @@
           <span>${esc(b.host)}${b.port ? ':' + b.port : ''}</span>
           ${b.username ? `<span class="pill green">${esc(b.username)}</span>` : ''}
           ${(() => {
+            if (!b.jumpHostBookmarkId) return '';
+            const jb = (state.bookmarks || []).find(x => x.id === b.jumpHostBookmarkId);
+            return jb ? `<span class="pill amber" title="Подключение через Jump Host «${esc(jb.name)}»">↪ ${esc(jb.name)}</span>` : '';
+          })()}
+          ${(() => {
             if (!b.postLoginMacroId) return '';
             const m = state.macros.find(x => x.id === b.postLoginMacroId);
             return m ? `<span class="pill">▶ ${esc(m.name)}</span>` : '';
@@ -1874,6 +2051,7 @@
               <span class="macro-group-name">${esc(g.name)}</span>
               <span class="macro-group-count">${g.items.length}</span>
               <div class="macro-group-actions">
+                ${!isEmpty ? `<button class="mini-btn play" data-bmgrp-act="open-all" title="Открыть все хосты группы во вкладках (${g.items.length})">▶</button>` : ''}
                 <button class="mini-btn" data-bmgrp-act="add" title="Добавить закладку в эту группу">＋</button>
                 <button class="mini-btn" data-bmgrp-act="rename" title="Переименовать группу">✎</button>
                 ${isEmpty ? `<button class="mini-btn del" data-bmgrp-act="del" title="Удалить пустую группу">✕</button>` : ''}
@@ -1964,6 +2142,7 @@
           notes: bm.notes || '',
           postLoginMacroId: bm.postLoginMacroId || '',
           postLoginMacroDelayMs: bm.postLoginMacroDelayMs || 700,
+          jumpHostBookmarkId: bm.jumpHostBookmarkId || '',
           serialBaudRate: bm.serialBaudRate || 115200
         });
         applyState(res);
@@ -1992,6 +2171,7 @@
           notes: bm.notes || '',
           postLoginMacroId: bm.postLoginMacroId || '',
           postLoginMacroDelayMs: bm.postLoginMacroDelayMs || 700,
+          jumpHostBookmarkId: bm.jumpHostBookmarkId || '',
           serialBaudRate: bm.serialBaudRate || 115200
         });
         applyState(res);
@@ -2033,6 +2213,34 @@
         }
         saveSettingsDebounced();
       };
+
+      const openAllBtn = hdr.querySelector('[data-bmgrp-act="open-all"]');
+      if (openAllBtn) {
+        openAllBtn.onclick = e => {
+          e.stopPropagation();
+          const grpObj = bmGroups.find(x => x.name === folderName);
+          const targets = grpObj ? grpObj.items.slice() : [];
+          if (!targets.length) return;
+          const runOpen = async () => {
+            for (const bm of targets) {
+              try {
+                await openConnection({ bookmarkId: bm.id, protocol: bm.protocol, host: bm.host, port: bm.port }, 'tab');
+              } catch {}
+            }
+            toast(`Открыто подключений из «${folderName}»: ${targets.length}`, 'success');
+          };
+          if (targets.length > 6) {
+            window.AuraModals.openConfirmModal(
+              `Открыть всю группу «${folderName}»?`,
+              `Будет открыто сразу ${targets.length} подключений в новых вкладках.`,
+              `▶ Открыть все (${targets.length})`,
+              runOpen
+            );
+          } else {
+            runOpen();
+          }
+        };
+      }
 
       const addBtn = hdr.querySelector('[data-bmgrp-act="add"]');
       if (addBtn) {
@@ -3279,6 +3487,12 @@
       { icon: '⚙', title: 'Настройки программы', sub: 'Ctrl+,', run: () => window.AuraModals.openSettingsModal(appApi, 'ui') },
       { icon: '📖', title: 'Справка и документация', sub: 'Подробное руководство по функциям AuraTerm', run: () => window.AuraModals.openSettingsModal(appApi, 'help') },
       { icon: '🔍', title: 'Поиск по логам сессий', sub: 'Поиск текста, IP, MAC и ошибок в data/logs', run: () => window.AuraModals.openLogSearchModal(appApi) },
+      { icon: '🚇', title: 'Менеджер SSH-туннелей (Local / Remote / SOCKS5)', sub: 'Защищённый проброс портов и прокси', run: () => window.AuraModals.openTunnelsModal(appApi) },
+      { icon: '⌨', title: 'Командная строка (Compose Bar)', sub: 'Плавающий ввод многострочных команд (Alt+C)', run: () => window.AuraProTools?.toggleComposeBar(appApi) },
+      { icon: '📡', title: 'Мини-сервер TFTP / HTTP', sub: 'Прошивки коммутаторов/OLT и бэкапы конфигов', run: () => window.AuraProTools?.openFileServerModal(appApi) },
+      { icon: '🔑', title: 'Менеджер SSH-ключей и ssh-copy-id', sub: 'Генерация Ed25519/RSA и установка на сервер', run: () => window.AuraProTools?.openSshKeysModal(appApi) },
+      { icon: '⚡', title: 'Умные триггеры-реакции (Auto-Respond / Expect)', sub: 'Авто-пробел --More--, автоответы и оповещения', run: () => window.AuraProTools?.openAutoRespondModal(appApi) },
+      { icon: '📊', title: 'Сравнение конфигов (Config Diff)', sub: 'Сравнение двух выводов, логов или файлов', run: () => window.AuraProTools?.openConfigDiffModal(appApi) },
       { icon: '📤', title: 'Экспорт / Импорт данных и сброс', sub: 'Портативность', run: () => window.AuraModals.openSettingsModal(appApi, 'security') },
       { icon: '🎨', title: 'Создать свою тему (Конструктор)', sub: 'Темы', run: () => window.AuraModals.openThemeBuilderModal(appApi, null) },
       { icon: '◫', title: 'Разделить экран по вертикали (2 окна рядом)', sub: 'Макет', run: () => document.getElementById('btn-split-h')?.click() },
@@ -3479,6 +3693,8 @@
         }
       } catch {}
     }
+    if (data.tunnels) state.tunnels = data.tunnels;
+    if (data.tunnelStatuses) state.tunnelStatuses = data.tunnelStatuses;
     if (data.recentHosts) state.recentHosts = data.recentHosts;
     if (data.serialPorts) state.serialPorts = data.serialPorts;
     if (Array.isArray(data.availableShells) && data.availableShells.length) {
@@ -3500,6 +3716,9 @@
     renderSubnets();
     renderMacros();
     renderThemes();
+    updateTunnelStatusPill();
+    window.AuraProTools?.compileAutoRespondRules(state.settings);
+    window.AuraProTools?.updateToolsStatusDot(appApi);
     if (state.tabs.length) renderTabs();
     const testerIpEl = document.getElementById('tester-ip');
     if (testerIpEl && testerIpEl.value.trim()) {
@@ -3548,6 +3767,12 @@
           }
         }
         window.AuraSftpMonitor?.onTerminalOutput(msg.payload.sessionId, msg.payload.data);
+        window.AuraProTools?.evaluateAutoRespond(msg.payload.sessionId, msg.payload.data, appApi);
+        return;
+      }
+
+      if (msg.type === 'fileServerStatus') {
+        window.AuraProTools?.onFileServerStatusEvent(msg.payload, appApi);
         return;
       }
 
@@ -3565,6 +3790,13 @@
           if (title) entry.title = title;
           if (authSource) entry.authSource = authSource;
           if (authRuleName !== undefined) entry.authRuleName = authRuleName;
+          if (status === 'connected') {
+            entry._everConnected = true;
+            entry._reconnAttempts = 0;
+            cancelAutoReconnect(sessionId);
+          } else if (status === 'disconnected' || status === 'error') {
+            scheduleAutoReconnect(sessionId);
+          }
           updatePaneHeader(sessionId);
           updateTabTitles();
           const activeTab = getActiveTab();
@@ -3572,6 +3804,15 @@
             window.AuraSftpMonitor?.onActiveSessionChanged(sessionId);
           }
         }
+        return;
+      }
+
+      if (msg.type === 'tunnelStatus') {
+        if (msg.payload && msg.payload.statuses) {
+          state.tunnelStatuses = msg.payload.statuses;
+        }
+        updateTunnelStatusPill();
+        if (window.__refreshOpenTunnelsModal) window.__refreshOpenTunnelsModal();
         return;
       }
 
@@ -3913,6 +4154,15 @@
       if (tbObs) ro.observe(tbObs);
     }
     window.addEventListener('resize', () => updateAdaptiveLayout());
+
+    // SSH Tunnels manager button in bottom statusbar
+    const tunStatusBtn = document.getElementById('btn-tunnels-status');
+    if (tunStatusBtn) {
+      tunStatusBtn.onclick = () => window.AuraModals.openTunnelsModal(appApi);
+    }
+
+    // Pro Tools popup menu in bottom statusbar
+    window.AuraProTools?.initToolsMenu(appApi);
 
     // Built-in Help button in bottom statusbar
     const helpStatusBtn = document.getElementById('btn-help-status');
@@ -4259,6 +4509,9 @@
       if (matchesHotkey(e, 'commandPalette')) {
         e.preventDefault();
         openCommandPalette();
+      } else if (matchesHotkey(e, 'composeBar')) {
+        e.preventDefault();
+        window.AuraProTools?.toggleComposeBar(appApi);
       } else if (matchesHotkey(e, 'macroPopup')) {
         e.preventDefault();
         openMacroPopup();
@@ -4381,7 +4634,8 @@
     newLocalTab:    { label: 'Новая локальная вкладка', desc: 'Открыть PowerShell / CMD', defaultCode: 'Ctrl+KeyT' },
     splitH:         { label: 'Разделить окно справа', desc: 'Открыть второе окно по горизонтали', defaultCode: 'Ctrl+Shift+KeyD' },
     splitV:         { label: 'Разделить окно снизу', desc: 'Открыть второе окно по вертикали', defaultCode: 'Ctrl+Shift+KeyE' },
-    findInPane:     { label: 'Поиск в терминале', desc: 'Открыть строку поиска в активной панели', defaultCode: 'Ctrl+KeyF' }
+    findInPane:     { label: 'Поиск в терминале', desc: 'Открыть строку поиска в активной панели', defaultCode: 'Ctrl+KeyF' },
+    composeBar:     { label: 'Командная строка (Compose Bar)', desc: 'Плавающее поле ввода и отправки многострочных команд', defaultCode: 'Alt+KeyC' }
   };
 
   function normalizeLegacyHotkey(hk) {
@@ -4443,6 +4697,16 @@
     return matchesHotkey(ev, 'macroPopup');
   }
 
+  function updateTunnelStatusPill() {
+    const btn = document.getElementById('btn-tunnels-status');
+    if (!btn) return;
+    const statuses = state.tunnelStatuses || {};
+    const activeCnt = Object.values(statuses).filter(s => s && s.running).length;
+    btn.classList.toggle('active', activeCnt > 0);
+    btn.textContent = activeCnt > 0 ? `🚇 Туннели: ${activeCnt}` : '🚇 Туннели';
+  }
+  appApi.updateTunnelStatusPill = updateTunnelStatusPill;
+
   // Expose helpers on appApi
   appApi.DEFAULT_HOTKEYS = DEFAULT_HOTKEYS;
   appApi.getHotkeyBinding = getHotkeyBinding;
@@ -4450,6 +4714,7 @@
   appApi.eventToPhysicalCombo = eventToPhysicalCombo;
   appApi.getProfiles = getProfiles;
   appApi.getActiveProfileId = getActiveProfileId;
+  appApi.collectLeafIds = collectLeafIds;
   appApi.matchesActiveProfile = matchesActiveProfile;
   appApi.renderProfileBar = renderProfileBar;
   appApi.switchProfile = switchProfile;

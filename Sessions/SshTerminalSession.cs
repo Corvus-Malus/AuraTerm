@@ -12,6 +12,9 @@ public class SshTerminalSession : ITerminalSession
     private readonly ConnectRequest _request;
     private readonly ResolvedCredentials _creds;
     private readonly int _keepAliveIntervalSec;
+    private readonly JumpHostConfig? _jumpHost;
+    private SshClient? _jumpClient;
+    private ForwardedPortLocal? _jumpForward;
     private SshClient? _client;
     private ShellStream? _shell;
     private CancellationTokenSource? _readCts;
@@ -30,16 +33,50 @@ public class SshTerminalSession : ITerminalSession
     public event Action<string, string>? StatusChanged;
     public event Action? AutoLoginCompleted;
 
-    public SshTerminalSession(string sessionId, ConnectRequest request, ResolvedCredentials creds, int keepAliveIntervalSec = 60)
+    public SshTerminalSession(string sessionId, ConnectRequest request, ResolvedCredentials creds, int keepAliveIntervalSec = 60, JumpHostConfig? jumpHost = null)
     {
         SessionId = sessionId;
         _request = request;
         _creds = creds;
         _keepAliveIntervalSec = keepAliveIntervalSec;
+        _jumpHost = jumpHost;
         _cols = Math.Max(20, request.Cols);
         _rows = Math.Max(5, request.Rows);
         int port = request.Port > 0 ? request.Port : 22;
         DisplayTitle = port == 22 ? $"SSH {request.Host}" : $"SSH {request.Host}:{port}";
+    }
+
+    public static ConnectionInfo BuildConnectionInfo(string host, int port, ResolvedCredentials creds)
+    {
+        var authMethods = new List<AuthenticationMethod>();
+
+        if (!string.IsNullOrWhiteSpace(creds.PrivateKeyPath) && File.Exists(creds.PrivateKeyPath))
+        {
+            var keyFile = string.IsNullOrEmpty(creds.Password)
+                ? new PrivateKeyFile(creds.PrivateKeyPath)
+                : new PrivateKeyFile(creds.PrivateKeyPath, creds.Password);
+            authMethods.Add(new PrivateKeyAuthenticationMethod(creds.Username, keyFile));
+        }
+
+        if (!string.IsNullOrEmpty(creds.Password) || authMethods.Count == 0)
+        {
+            authMethods.Add(new PasswordAuthenticationMethod(creds.Username, creds.Password ?? string.Empty));
+            var kbAuth = new KeyboardInteractiveAuthenticationMethod(creds.Username);
+            kbAuth.AuthenticationPrompt += (_, e) =>
+            {
+                foreach (var prompt in e.Prompts)
+                {
+                    prompt.Response = creds.Password ?? string.Empty;
+                }
+            };
+            authMethods.Add(kbAuth);
+        }
+
+        return new ConnectionInfo(host, port, creds.Username, authMethods.ToArray())
+        {
+            Timeout = TimeSpan.FromSeconds(15),
+            Encoding = Encoding.UTF8
+        };
     }
 
     public async Task ConnectAsync(CancellationToken ct = default)
@@ -62,35 +99,37 @@ public class SshTerminalSession : ITerminalSession
 
         try
         {
-            var authMethods = new List<AuthenticationMethod>();
+            string targetHost = _request.Host;
+            int targetPort = port;
 
-            if (!string.IsNullOrWhiteSpace(_creds.PrivateKeyPath) && File.Exists(_creds.PrivateKeyPath))
+            if (_jumpHost != null)
             {
-                var keyFile = string.IsNullOrEmpty(_creds.Password)
-                    ? new PrivateKeyFile(_creds.PrivateKeyPath)
-                    : new PrivateKeyFile(_creds.PrivateKeyPath, _creds.Password);
-                authMethods.Add(new PrivateKeyAuthenticationMethod(_creds.Username, keyFile));
-            }
+                if (string.IsNullOrWhiteSpace(_jumpHost.Creds.Username))
+                    throw new InvalidOperationException($"Для Jump Host «{_jumpHost.Name}» не указан логин SSH.");
 
-            if (!string.IsNullOrEmpty(_creds.Password) || authMethods.Count == 0)
-            {
-                authMethods.Add(new PasswordAuthenticationMethod(_creds.Username, _creds.Password ?? string.Empty));
-                var kbAuth = new KeyboardInteractiveAuthenticationMethod(_creds.Username);
-                kbAuth.AuthenticationPrompt += (_, e) =>
+                StatusChanged?.Invoke("connecting", $"Подключение к Jump Host «{_jumpHost.Name}» ({_jumpHost.Host}:{_jumpHost.Port})...");
+                EmitBanner($"\x1b[35m[AuraTerm Jump Host]\x1b[0m Туннель через «{_jumpHost.Name}» ({_jumpHost.Creds.Username}@{_jumpHost.Host}:{_jumpHost.Port}) → {_request.Host}:{port}\r\n");
+
+                var jumpConn = BuildConnectionInfo(_jumpHost.Host, _jumpHost.Port, _jumpHost.Creds);
+                _jumpClient = new SshClient(jumpConn)
                 {
-                    foreach (var prompt in e.Prompts)
-                    {
-                        prompt.Response = _creds.Password ?? string.Empty;
-                    }
+                    KeepAliveInterval = _keepAliveIntervalSec > 0
+                        ? TimeSpan.FromSeconds(_keepAliveIntervalSec)
+                        : TimeSpan.FromMilliseconds(-1)
                 };
-                authMethods.Add(kbAuth);
+                _jumpClient.HostKeyReceived += (_, e) => { e.CanTrust = true; };
+                await Task.Run(() => _jumpClient.Connect(), ct);
+
+                _jumpForward = new ForwardedPortLocal("127.0.0.1", 0, _request.Host, (uint)port);
+                _jumpClient.AddForwardedPort(_jumpForward);
+                _jumpForward.Start();
+
+                targetHost = "127.0.0.1";
+                targetPort = (int)_jumpForward.BoundPort;
+                StatusChanged?.Invoke("connecting", $"Jump Host активен • вход на {_request.Host}:{port}...");
             }
 
-            var connInfo = new ConnectionInfo(_request.Host, port, _creds.Username, authMethods.ToArray())
-            {
-                Timeout = TimeSpan.FromSeconds(15),
-                Encoding = Encoding.UTF8
-            };
+            var connInfo = BuildConnectionInfo(targetHost, targetPort, _creds);
             ActiveConnectionInfo = connInfo;
 
             _client = new SshClient(connInfo)
@@ -123,7 +162,10 @@ public class SshTerminalSession : ITerminalSession
 
             _shell = _client.CreateShellStream("xterm-256color", (uint)_cols, (uint)_rows, 0, 0, 16384, termModes);
 
-            StatusChanged?.Invoke("connected", $"SSH подключено: {_creds.Username}@{_request.Host}:{port}");
+            string connectedMsg = _jumpHost != null
+                ? $"SSH через «{_jumpHost.Name}»: {_creds.Username}@{_request.Host}:{port}"
+                : $"SSH подключено: {_creds.Username}@{_request.Host}:{port}";
+            StatusChanged?.Invoke("connected", connectedMsg);
 
             _readCts = new CancellationTokenSource();
             _ = Task.Run(() => ReadLoopAsync(_readCts.Token));
@@ -233,8 +275,14 @@ public class SshTerminalSession : ITerminalSession
         try { _shell?.Dispose(); } catch { }
         try { _client?.Disconnect(); } catch { }
         try { _client?.Dispose(); } catch { }
+        try { _jumpForward?.Stop(); } catch { }
+        try { _jumpForward?.Dispose(); } catch { }
+        try { _jumpClient?.Disconnect(); } catch { }
+        try { _jumpClient?.Dispose(); } catch { }
         _shell = null;
         _client = null;
+        _jumpForward = null;
+        _jumpClient = null;
     }
 
     public void Dispose() => Disconnect();

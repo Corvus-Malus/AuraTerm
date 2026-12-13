@@ -282,6 +282,8 @@ public class SessionManager : IDisposable
                 request.Protocol = bm.Protocol;
                 request.Host = bm.Host;
                 request.Port = bm.Port;
+                if (string.IsNullOrWhiteSpace(request.JumpHostBookmarkId))
+                    request.JumpHostBookmarkId = bm.JumpHostBookmarkId;
                 request.SerialBaudRate = bm.SerialBaudRate;
                 request.SerialDataBits = bm.SerialDataBits;
                 request.SerialParity = bm.SerialParity;
@@ -298,13 +300,38 @@ public class SessionManager : IDisposable
             ? _resolver.Resolve(request)
             : new ResolvedCredentials { Source = "None" };
 
+        JumpHostConfig? jumpHost = null;
+        if (request.Protocol == ProtocolType.Ssh &&
+            !string.IsNullOrWhiteSpace(request.JumpHostBookmarkId) &&
+            !string.Equals(request.JumpHostBookmarkId, request.BookmarkId, StringComparison.OrdinalIgnoreCase))
+        {
+            var jbm = _storage.Data.Bookmarks.FirstOrDefault(b =>
+                b.Id == request.JumpHostBookmarkId && b.Protocol == ProtocolType.Ssh);
+            if (jbm != null)
+            {
+                int jPort = jbm.Port > 0 ? jbm.Port : 22;
+                var jCreds = _resolver.Resolve(new ConnectRequest
+                {
+                    BookmarkId = jbm.Id,
+                    Protocol = ProtocolType.Ssh,
+                    Host = jbm.Host,
+                    Port = jPort
+                });
+                jumpHost = new JumpHostConfig(
+                    string.IsNullOrWhiteSpace(jbm.Name) ? jbm.Host : jbm.Name,
+                    jbm.Host,
+                    jPort,
+                    jCreds);
+            }
+        }
+
         int keepAliveSec = _storage.Data.Settings.EnableKeepAlive
             ? (_storage.Data.Settings.KeepAliveIntervalSec > 0 ? _storage.Data.Settings.KeepAliveIntervalSec : 60)
             : 0;
 
         ITerminalSession session = request.Protocol switch
         {
-            ProtocolType.Ssh => new SshTerminalSession(sessionId, request, creds, keepAliveSec),
+            ProtocolType.Ssh => new SshTerminalSession(sessionId, request, creds, keepAliveSec, jumpHost),
             ProtocolType.Telnet => new TelnetTerminalSession(sessionId, request, creds, keepAliveSec),
             ProtocolType.Serial => new SerialTerminalSession(sessionId, request),
             ProtocolType.RawTcp => new RawTcpTerminalSession(sessionId, request),

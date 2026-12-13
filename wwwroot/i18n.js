@@ -506,12 +506,186 @@ window.AuraI18n = (() => {
     if (el && val !== undefined) el.setAttribute(attr, val);
   }
 
+  // Comprehensive 5-language phrase map for modals, settings panes, editors & dialogs
+  // Format: [en, de, es, zh] keyed by exact Russian UI phrase
+  const UI_PHRASES = {
+    'Новое подключение': ['New Connection', 'Neue Verbindung', 'Nueva conexión', '新建连接'],
+    'Протокол': ['Protocol', 'Protokoll', 'Protocolo', '协议'],
+    'IP-адрес или хост': ['IP Address or Host', 'IP-Adresse oder Host', 'Dirección IP o host', 'IP 地址或主机名'],
+    'Порт': ['Port', 'Port', 'Puerto', '端口'],
+    'Логин': ['Username', 'Benutzername', 'Usuario', '用户名'],
+    'Пароль': ['Password', 'Passwort', 'Contraseña', '密码'],
+    'Логин (опционально)': ['Username (optional)', 'Benutzername (optional)', 'Usuario (opcional)', '用户名（可选）'],
+    'Пароль (опционально)': ['Password (optional)', 'Passwort (optional)', 'Contraseña (opcional)', '密码（可选）'],
+    'Подключиться': ['Connect', 'Verbinden', 'Conectar', '连接'],
+    'Отмена': ['Cancel', 'Abbrechen', 'Cancelar', '取消'],
+    '✕ Отмена': ['✕ Cancel', '✕ Abbrechen', '✕ Cancelar', '✕ 取消'],
+    'Закрыть': ['Close', 'Schließen', 'Cerrar', '关闭'],
+    'Сохранить': ['Save', 'Speichern', 'Guardar', '保存'],
+    '✓ Сохранить': ['✓ Save', '✓ Speichern', '✓ Guardar', '✓ 保存'],
+    '✓ ОК': ['✓ OK', '✓ OK', '✓ Aceptar', '✓ 确定'],
+    '✓ ОК (Сохранить)': ['✓ OK (Save)', '✓ OK (Speichern)', '✓ Aceptar (Guardar)', '✓ 确定（保存）'],
+    'Удалить': ['Delete', 'Löschen', 'Eliminar', '删除'],
+    'Редактировать': ['Edit', 'Bearbeiten', 'Editar', '编辑'],
+    'Название': ['Name', 'Name', 'Nombre', '名称'],
+    'Группа': ['Group', 'Gruppe', 'Grupo', '分组'],
+    'Группа / Категория': ['Group / Category', 'Gruppe / Kategorie', 'Grupo / Categoría', '分组 / 分类'],
+    'Описание': ['Description', 'Beschreibung', 'Descripción', '描述'],
+    'Заметки': ['Notes', 'Notizen', 'Notas', '备注'],
+    'Новая закладка': ['New Host Bookmark', 'Neues Host-Lesezeichen', 'Nuevo marcador', '新建主机书签'],
+    'Редактирование закладки': ['Edit Host Bookmark', 'Host-Lesezeichen bearbeiten', 'Editar marcador', '编辑主机书签'],
+    'Закрепить вверху (★ Избранное)': ['Pin to top (★ Favorites)', 'Oben anheften (★ Favoriten)', 'Fijar arriba (★ Favoritos)', '置顶（★ 收藏）'],
+    'Новое правило подсети': ['New Subnet Rule', 'Neue Subnetz-Regel', 'Nueva regla de subred', '新建子网规则'],
+    'Редактирование правила подсети': ['Edit Subnet Rule', 'Subnetz-Regel bearbeiten', 'Editar regla de subred', '编辑子网规则'],
+    'Создание макроса': ['Create Macro', 'Makro erstellen', 'Crear macro', '创建宏'],
+    'Редактирование макроса': ['Edit Macro', 'Makro bearbeiten', 'Editar macro', '编辑宏'],
+    'Имя макроса': ['Macro Name', 'Makroname', 'Nombre de la macro', '宏名称'],
+    'Описание (опционально, под названием)': ['Description (optional, under title)', 'Beschreibung (optional, unter Titel)', 'Descripción (opcional)', '描述（可选，显示在标题下方）'],
+    'Цвет макроса (для быстрого визуального разделения)': ['Macro Color (visual accent)', 'Makrofarbe (visuelle Kennzeichnung)', 'Color de macro', '宏颜色（视觉区分）'],
+    'Без цвета': ['No color', 'Keine Farbe', 'Sin color', '无颜色'],
+    'Свой:': ['Custom:', 'Eigene:', 'Propio:', '自定义：'],
+    '✎ Изменить строку': ['✎ Edit step', '✎ Schritt bearbeiten', '✎ Editar paso', '✎ 编辑步骤'],
+    '⤒ Вставить выше': ['⤒ Insert above', '⤒ Oben einfügen', '⤒ Insertar arriba', '⤒ 在上方插入'],
+    '⤓ Вставить ниже': ['⤓ Insert below', '⤓ Unten einfügen', '⤓ Insertar abajo', '⤓ 在下方插入'],
+    '🗑 Удалить строку': ['🗑 Delete step', '🗑 Schritt löschen', '🗑 Eliminar paso', '🗑 删除步骤'],
+    'Горячая клавиша:': ['Hotkey:', 'Tastenkürzel:', 'Atajo:', '快捷键：'],
+    'Запуск кликом (индивидуально):': ['Click trigger (per macro):', 'Klickmodus (individuell):', 'Activación por clic (individual):', '点击触发方式（独立）：'],
+    'Глобально (как в настройках)': ['Global (use settings)', 'Global (wie Einstellungen)', 'Global (según ajustes)', '全局（跟随设置）'],
+    'Одинарный клик': ['Single click', 'Einzelklick', 'Clic simple', '单击'],
+    'Двойной клик': ['Double click', 'Doppelklick', 'Doble clic', '双击'],
+    '⏱ Повторять автоматически по таймеру': ['⏱ Auto-repeat on timer', '⏱ Automatisch per Timer wiederholen', '⏱ Repetir automáticamente con temporizador', '⏱ 按定时器自动重复'],
+    'Каждые': ['Every', 'Alle', 'Cada', '每隔'],
+    'сек • длительность': ['sec • duration', 'Sek. • Dauer', 'seg • duración', '秒 • 总时长'],
+    'мин (0 = до Стоп)': ['min (0 = until Stop)', 'Min. (0 = bis Stopp)', 'min (0 = hasta Detener)', '分钟（0 = 直到停止）'],
+    'Интервал (сек)': ['Interval (sec)', 'Intervall (Sek.)', 'Intervalo (seg)', '间隔（秒）'],
+    'Длительность (мин, 0 = ∞)': ['Duration (min, 0 = ∞)', 'Dauer (Min., 0 = ∞)', 'Duración (min, 0 = ∞)', '总时长（分钟，0 = ∞）'],
+    '▶ Запустить по таймеру': ['▶ Start Timer', '▶ Timer starten', '▶ Iniciar temporizador', '▶ 启动定时运行'],
+    'Запомнить это расписание внутри макроса (для последующих запусков)': ['Save this schedule inside the macro (for future runs)', 'Diesen Zeitplan im Makro speichern', 'Guardar este horario en la macro', '将此定时保存到宏设置中'],
+    '📝 Режим сниппета (только вставить без Enter)': ['📝 Snippet mode (paste without Enter)', '📝 Snippet-Modus (ohne Enter einfügen)', '📝 Modo snippet (pegar sin Enter)', '📝 片段模式（仅粘贴不回车）'],
+    '⚠ Опасный макрос': ['⚠ Dangerous macro', '⚠ Gefährliches Makro', '⚠ Macro peligrosa', '⚠ 危险宏'],
+    'Редактор шага макроса': ['Macro Step Editor', 'Makroschritt-Editor', 'Editor de paso', '宏步骤编辑器'],
+    'Текст (Text):': ['Text:', 'Text:', 'Texto:', '文本：'],
+    'Клавиша (Key press):': ['Key press:', 'Taste:', 'Tecla:', '按键：'],
+    'Пауза (Sleep):': ['Sleep:', 'Pause:', 'Pausa:', '延时：'],
+    'Ожидание шаблона:': ['Wait for pattern:', 'Auf Muster warten:', 'Esperar patrón:', '等待匹配文本：'],
+    'Вызвать макрос:': ['Call macro:', 'Makro aufrufen:', 'Llamar macro:', '调用子宏：'],
+    'Задержка между символами:': ['Keystroke delay:', 'Zeichenverzögerung:', 'Retraso entre teclas:', '字符输入延迟：'],
+    'мс': ['ms', 'ms', 'ms', '毫秒'],
+    'О программе': ['About', 'Über', 'Acerca de', '关于'],
+    'Разработчик': ['Developer', 'Entwickler', 'Desarrollador', '开发者'],
+    'Версия 2.1 • Портативный сетевой терминал и SFTP-клиент': ['Version 2.1 • Portable Network Terminal & SFTP Client', 'Version 2.1 • Portables Netzwerk-Terminal & SFTP-Client', 'Versión 2.1 • Terminal de red portátil y cliente SFTP', '版本 2.1 • 便携网络终端与 SFTP 客户端'],
+    'Портативный сетевой терминал, SFTP-клиент и менеджер подсетей': ['Portable network terminal, SFTP client & subnet manager', 'Portables Netzwerk-Terminal, SFTP-Client & Subnetz-Manager', 'Terminal de red portátil, cliente SFTP y gestor de subredes', '便携式网络终端、SFTP 客户端与子网管理器'],
+    '☕ Поддержать разработку AuraTerm': ['☕ Support AuraTerm Development', '☕ AuraTerm-Entwicklung unterstützen', '☕ Apoyar el desarrollo de AuraTerm', '☕ 支持 AuraTerm 开发'],
+    'AuraTerm бесплатен и без подписок. Если программа экономит вам время в работе, вы можете поддержать выход новых функций и обновлений.': [
+      'AuraTerm is free and subscription-free. If it saves you time every day, you can support ongoing updates and new features.',
+      'AuraTerm ist kostenlos und ohne Abo. Wenn es Ihnen im Alltag Zeit spart, können Sie neue Funktionen und Updates unterstützen.',
+      'AuraTerm es gratuito y sin suscripciones. Si te ahorra tiempo cada día, puedes apoyar nuevas funciones y actualizaciones.',
+      'AuraTerm 完全免费且无订阅。如果它为您节省了日常工作时间，欢迎支持后续新功能与持续更新。'
+    ],
+    '❤ Поддержать проект': ['❤ Support Project', '❤ Projekt unterstützen', '❤ Apoyar proyecto', '❤ 支持项目'],
+    'Интерфейс и панель': ['Interface & Sidebar', 'Oberfläche & Leiste', 'Interfaz y panel', '界面与侧栏'],
+    'Терминал и шрифт': ['Terminal & Font', 'Terminal & Schrift', 'Terminal y fuente', '终端与字体'],
+    'Подключения и сеть': ['Connections & Network', 'Verbindungen & Netzwerk', 'Conexiones y red', '连接与网络'],
+    'Мышь и клавиши': ['Mouse & Shortcuts', 'Maus & Tastenkürzel', 'Ratón y atajos', '鼠标与快捷键'],
+    'Подсветка вывода': ['Output Highlighting', 'Ausgabe-Hervorhebung', 'Resaltado de salida', '输出语法高亮'],
+    'Мониторинг и логи': ['Monitoring & Logs', 'Monitoring & Logs', 'Monitoreo y logs', '监控与日志'],
+    'Экспериментальные': ['Experimental', 'Experimentell', 'Experimentales', '实验性功能'],
+    'Портативность и сброс': ['Portable & Reset', 'Portabilität & Reset', 'Portabilidad y reinicio', '便携与重置'],
+    'Справка': ['Help', 'Hilfe', 'Ayuda', '帮助'],
+    'Шрифт терминала': ['Terminal Font', 'Terminal-Schriftart', 'Fuente del terminal', '终端字体'],
+    'Насыщенность шрифта (жирность)': ['Terminal Font Weight (Bold)', 'Schriftstärke (Fett)', 'Grosor de fuente (Negrita)', '终端字体粗细（加粗）'],
+    'Обычный (400)': ['Regular (400)', 'Normal (400)', 'Normal (400)', '常规 (400)'],
+    'Средний (500)': ['Medium (500)', 'Mittel (500)', 'Medio (500)', '中等 (500)'],
+    'Полужирный (600)': ['Semi-Bold (600)', 'Halbfett (600)', 'Seminegrita (600)', '半粗 (600)'],
+    'Жирный (700)': ['Bold (700)', 'Fett (700)', 'Negrita (700)', '粗体 (700)'],
+    'Курсивный шрифт в консоли': ['Italic Console Font', 'Kursive Konsolenschrift', 'Fuente en cursiva', '终端斜体字体'],
+    'Межстрочный и межбуквенный интервал': ['Line Height & Letter Spacing', 'Zeilen- & Zeichenabstand', 'Interlineado y espaciado', '行高与字符间距'],
+    'Расположение боковой панели': ['Sidebar Position', 'Position der Seitenleiste', 'Posición del panel lateral', '侧边栏位置'],
+    'Слева': ['Left', 'Links', 'Izquierda', '左侧'],
+    'Справа': ['Right', 'Rechts', 'Derecha', '右侧'],
+    'Масштаб интерфейса': ['UI Scale', 'UI-Skalierung', 'Escala de interfaz', '界面缩放'],
+    'Размер шрифта интерфейса': ['UI Font Size', 'UI-Schriftgröße', 'Tamaño de fuente UI', '界面字体大小'],
+    'Компактный режим': ['Compact Mode', 'Kompaktmodus', 'Modo compacto', '紧凑模式'],
+    'Только значки в верхней шапке': ['Icons only in top titlebar', 'Nur Symbole in der Titelleiste', 'Solo iconos en la barra superior', '顶部栏仅显示图标'],
+    'Анимации интерфейса': ['Interface Animations', 'Oberflächen-Animationen', 'Animaciones de interfaz', '界面动画'],
+    'Полная (плавные эффекты и масштаб карточек)': ['Full (smooth effects & card hover scale)', 'Voll (sanfte Effekte & Kartenskalierung)', 'Completa (efectos suaves y escala)', '完整（流畅过渡与卡片缩放）'],
+    'Лёгкая (без увеличения карточек)': ['Subtle (no card scaling)', 'Leicht (ohne Kartenskalierung)', 'Suave (sin escalar tarjetas)', '轻量（不缩放卡片）'],
+    'Отключить все анимации': ['Disable all animations', 'Alle Animationen deaktivieren', 'Desactivar todas las animaciones', '关闭所有动画'],
+    'Пульсация зелёной точки на активной вкладке': ['Pulse green dot on active tab', 'Grünen Punkt im aktiven Tab pulsieren', 'Pulso del punto verde en pestaña activa', '活动标签绿点呼吸动画'],
+    'Акцентная рамка и полоска у активной вкладки': ['Accent border & bar on active tab', 'Akzentrahmen für aktiven Tab', 'Borde de acento en pestaña activa', '活动标签高亮边框与指示条'],
+    'Всплывающие подсказки при наведении': ['Hover Tooltips', 'Hover-Tooltips anzeigen', 'Sugerencias al pasar el ratón', '悬停提示 (Tooltips)'],
+    'Скругление углов окна (Windows 11)': ['Rounded Window Corners (Windows 11)', 'Abgerundete Fensterecken (Windows 11)', 'Esquinas redondeadas (Windows 11)', '窗口圆角（Windows 11）'],
+    'Восстанавливать открытые вкладки при запуске': ['Restore open tabs on startup', 'Offene Tabs beim Start wiederherstellen', 'Restaurar pestañas al iniciar', '启动时恢复上次打开的标签页'],
+    'Безопасный режим GPU (без аппаратного ускорения)': ['GPU Safe Mode (disable hardware acceleration)', 'GPU-Sicherheitsmodus', 'Modo seguro de GPU', 'GPU 安全模式（禁用硬件加速）'],
+    'Автоматический Keep-Alive (анти-разрыв сессий)': ['Automatic Keep-Alive (anti-disconnect)', 'Automatisches Keep-Alive', 'Keep-Alive automático', '自动保活 Keep-Alive（防断线）'],
+    'Интервал Keep-Alive': ['Keep-Alive Interval', 'Keep-Alive-Intervall', 'Intervalo Keep-Alive', 'Keep-Alive 间隔'],
+    'Папка хранения логов': ['Logs Directory', 'Log-Verzeichnis', 'Carpeta de logs', '日志存储目录'],
+    '📁 Выбрать…': ['📁 Browse…', '📁 Wählen…', '📁 Elegir…', '📁 选择…'],
+    '🔍 Поиск и просмотр логов': ['🔍 Search & View Logs', '🔍 Logs suchen & ansehen', '🔍 Buscar y ver logs', '🔍 搜索并查看日志'],
+    '🗑 Удалить все': ['🗑 Delete All', '🗑 Alle löschen', '🗑 Borrar todo', '🗑 全部删除'],
+    '🔍 Поиск и просмотр логов сессий': ['🔍 Session Log Search & Viewer', '🔍 Sitzungslog-Suche & Viewer', '🔍 Búsqueda y visor de logs', '🔍 会话日志搜索与查看器'],
+    '🎨 Подсветка': ['🎨 Highlight', '🎨 Hervorheben', '🎨 Resaltar', '🎨 语法高亮'],
+    '↩ Перенос': ['↩ Wrap', '↩ Umbruch', '↩ Ajuste', '↩ 自动换行'],
+    '📋 Копировать': ['📋 Copy', '📋 Kopieren', '📋 Copiar', '📋 复制'],
+    '🔎 Найти': ['🔎 Search', '🔎 Suchen', '🔎 Buscar', '🔎 搜索'],
+    'Настроить правила подсветки…': ['Configure Highlight Rules…', 'Hervorhebungsregeln konfigurieren…', 'Configurar reglas de resaltado…', '配置语法高亮规则…'],
+    '🎨 Правила подсветки вывода терминала': ['🎨 Terminal Syntax Highlight Rules', '🎨 Terminal-Syntaxhervorhebung', '🎨 Reglas de resaltado del terminal', '🎨 终端输出高亮规则'],
+    '✓ Сохранить правила': ['✓ Save Rules', '✓ Regeln speichern', '✓ Guardar reglas', '✓ 保存规则'],
+    'Это действие нельзя отменить.': ['This action cannot be undone.', 'Diese Aktion kann nicht rückgängig gemacht werden.', 'Esta acción no se puede deshacer.', '此操作无法撤销。'],
+    'Управление профилями рабочего пространства': ['Workspace Profile Manager', 'Arbeitsbereich-Profile verwalten', 'Gestionar perfiles de trabajo', '工作区配置管理'],
+    'Мастер-пароль (AES-256)': ['Master Password (AES-256)', 'Master-Passwort (AES-256)', 'Contraseña maestra (AES-256)', '主密码 (AES-256)'],
+    'Экспорт / Импорт данных': ['Export / Import Data', 'Daten exportieren / importieren', 'Exportar / Importar datos', '导入 / 导出数据'],
+    'Сбросить только настройки': ['Reset Settings Only', 'Nur Einstellungen zurücksetzen', 'Restablecer solo ajustes', '仅重置设置'],
+    'Полный заводской сброс': ['Full Factory Reset', 'Auf Werkseinstellungen zurücksetzen', 'Restablecimiento de fábrica', '恢复出厂设置']
+  };
+
+  function translatePhrase(str, lang) {
+    if (!str || lang === 'ru') return str;
+    const langIdx = lang === 'en' ? 0 : lang === 'de' ? 1 : lang === 'es' ? 2 : lang === 'zh' ? 3 : -1;
+    if (langIdx < 0) return str;
+    const trimmed = str.trim();
+    if (!trimmed) return str;
+    const hit = UI_PHRASES[trimmed];
+    if (hit && hit[langIdx]) {
+      return str.replace(trimmed, hit[langIdx]);
+    }
+    return str;
+  }
+
+  function translateSubtree(rootEl, forceLang) {
+    const lang = forceLang || currentLang;
+    if (!rootEl || lang === 'ru') return;
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      const parent = node.parentElement;
+      if (!parent || parent.tagName === 'SCRIPT' || parent.tagName === 'STYLE' || parent.tagName === 'CODE' || parent.tagName === 'TEXTAREA') continue;
+      const orig = node.nodeValue;
+      const tr = translatePhrase(orig, lang);
+      if (tr !== orig) node.nodeValue = tr;
+    }
+    rootEl.querySelectorAll('[title]').forEach(el => {
+      const v = el.getAttribute('title');
+      const tr = translatePhrase(v, lang);
+      if (tr !== v) el.setAttribute('title', tr);
+    });
+    rootEl.querySelectorAll('[placeholder]').forEach(el => {
+      const v = el.getAttribute('placeholder');
+      const tr = translatePhrase(v, lang);
+      if (tr !== v) el.setAttribute('placeholder', tr);
+    });
+  }
+
   function applyToDom(lang) {
     currentLang = DICT[lang] ? lang : 'ru';
     document.documentElement.lang = currentLang;
 
     // Titlebar
     setText('#qc-proto-mode option[value="Ask"]', t('qcAsk'));
+    const qcLbl = document.getElementById('qc-proto-label');
+    if (qcLbl && (qcLbl.textContent === 'Спросить' || qcLbl.textContent === 'Ask' || qcLbl.textContent === 'Fragen' || qcLbl.textContent === 'Preguntar' || qcLbl.textContent === '询问')) {
+      qcLbl.textContent = t('qcAsk');
+    }
     setAttr('#qc-input', 'placeholder', t('qcPlaceholder'));
     setText('#qc-go-btn span', t('qcGo'));
     setText('#btn-new-conn span', t('newConn'));
@@ -616,6 +790,8 @@ window.AuraI18n = (() => {
     LANGUAGES,
     getLang,
     t,
+    translatePhrase,
+    translateSubtree,
     applyToDom
   };
 })();

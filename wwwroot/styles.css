@@ -1621,6 +1621,7 @@ body.anim-none *::after,
 
 /* ==================== WORKSPACE & FLOATING PILL TABS ==================== */
 .workspace {
+  position: relative;
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -1933,6 +1934,10 @@ body.anim-none *::after,
   background: var(--term-bg);
   overflow: hidden;
   position: relative;
+}
+
+#app.term-italic .xterm-rows {
+  font-style: italic;
 }
 
 .pane-xterm-host .xterm { width: 100%; height: 100%; }
@@ -3545,4 +3550,178 @@ body.anim-none *::after,
   color: inherit;
   border-radius: 3px;
   padding: 0 2px;
+}
+
+/* ==================== AUTO-RECONNECT BANNER ==================== */
+.pane-reconnect-banner {
+  position: absolute;
+  top: 40px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+}
+.pane-reconnect-banner .btn {
+  height: 24px;
+  font-size: 11px;
+  padding: 0 8px;
+}
+
+/* ==================== STATUSBAR TOOLS DROPDOWN ==================== */
+.tools-dropdown {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  min-width: 268px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 11px;
+  padding: 5px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 950;
+}
+.tools-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease;
+}
+.tools-menu-item:hover {
+  background: var(--surface-hover);
+}
+.tools-menu-kbd {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+.tools-menu-badge {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-2);
+}
+.tools-menu-badge.on {
+  color: var(--success);
+  background: rgba(48, 209, 88, 0.16);
+  font-weight: 600;
+}
+
+/* ==================== FLOATING COMPOSE BAR ==================== */
+.compose-float {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 14px;
+  z-index: 60;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  padding: 10px 12px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.compose-float.hidden {
+  display: none;
+}
+.compose-float-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.compose-float-body {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.compose-float-body textarea {
+  flex: 1;
+  min-height: 46px;
+  max-height: 150px;
+  resize: vertical;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+/* ==================== CONFIG DIFF VIEWER ==================== */
+.diff-viewer {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--term-bg);
+  max-height: 340px;
+  overflow: auto;
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 4px 0;
+}
+.diff-row {
+  display: grid;
+  grid-template-columns: 42px 42px 18px 1fr;
+  padding: 0 8px;
+  white-space: pre;
+}
+.diff-row.diff-add {
+  background: rgba(48, 209, 88, 0.16);
+  color: #6ee7a0;
+}
+.diff-row.diff-del {
+  background: rgba(255, 69, 58, 0.16);
+  color: #ff9a93;
+}
+.diff-row.diff-eq {
+  color: var(--text-muted);
+}
+.diff-ln {
+  text-align: right;
+  padding-right: 8px;
+  opacity: 0.55;
+  user-select: none;
+  font-size: 10.5px;
+}
+.diff-sign {
+  text-align: center;
+  font-weight: 700;
+  user-select: none;
+}
+.diff-code {
+  user-select: text;
+  -webkit-user-select: text;
+}
+.diff-sep {
+  text-align: center;
+  color: var(--text-muted);
+  opacity: 0.6;
+  padding: 2px 0;
+  background: rgba(255, 255, 255, 0.03);
 }

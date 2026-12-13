@@ -41,6 +41,8 @@ public class Bookmark
     public string Notes { get; set; } = string.Empty;
     public string PostLoginMacroId { get; set; } = string.Empty;
     public int PostLoginMacroDelayMs { get; set; } = 700;
+    public string JumpHostBookmarkId { get; set; } = string.Empty;
+    public string AutoReconnectMode { get; set; } = string.Empty; // "" = global | "on" | "off"
     public int SerialBaudRate { get; set; } = 115200;
     public int SerialDataBits { get; set; } = 8;
     public string SerialParity { get; set; } = "None";
@@ -85,6 +87,17 @@ public class HighlightRule
     public string Color { get; set; } = "#64D2FF";
     public bool Bold { get; set; } = false;
     public bool Enabled { get; set; } = true;
+}
+
+public class AutoRespondRule
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public string Pattern { get; set; } = string.Empty;
+    public string Action { get; set; } = "send"; // send | notify | beep | sendAndNotify
+    public string Response { get; set; } = string.Empty; // e.g. " " or "y\r"
+    public int CooldownMs { get; set; } = 1200;
+    public bool Enabled { get; set; } = false;
 }
 
 public class CustomThemeDefinition
@@ -138,6 +151,9 @@ public class AppSettings
     public string ThemeId { get; set; } = "apple-termius-dark";
     public string FontFamily { get; set; } = "'Cascadia Mono', 'JetBrains Mono', Consolas, monospace";
     public int FontSize { get; set; } = 14;
+    public string TerminalFontWeight { get; set; } = "400"; // 400 | 500 | 600 | 700
+    public bool TerminalItalic { get; set; } = false;
+    public double LetterSpacing { get; set; } = 0;
     public double UiScale { get; set; } = 1.0;
     public string UiFontFamily { get; set; } = "'Segoe UI Variable', 'Segoe UI', -apple-system, sans-serif";
     public int UiFontSize { get; set; } = 13;
@@ -166,6 +182,12 @@ public class AppSettings
     public int MaxRecentHosts { get; set; } = 15;
     public bool EnableKeepAlive { get; set; } = true;
     public int KeepAliveIntervalSec { get; set; } = 60;
+    public bool AutoReconnectEnabled { get; set; } = true;
+    public int AutoReconnectDelaySec { get; set; } = 5;
+    public int AutoReconnectMaxAttempts { get; set; } = 5;
+    public bool EnableAutoRespond { get; set; } = true;
+    public List<AutoRespondRule> AutoRespondRules { get; set; } = new();
+    public bool ShowTooltips { get; set; } = true;
     public bool EnableServerMonitoring { get; set; } = true;
     public int MonitoringIntervalSec { get; set; } = 5;
     public bool EnableSyntaxHighlighting { get; set; } = true;
@@ -175,7 +197,7 @@ public class AppSettings
     public string UiAnimations { get; set; } = "full"; // full | subtle | none
     public bool PulseActiveTabDot { get; set; } = true;
     public bool ActiveTabAccent { get; set; } = false;
-    public bool RoundedWindowCorners { get; set; } = false;
+    public bool RoundedWindowCorners { get; set; } = true;
     public bool DisableGpuAcceleration { get; set; } = false;
     public bool RestoreSessionOnStart { get; set; } = false;
     public List<SavedTabEntry> SavedTabs { get; set; } = new();
@@ -199,12 +221,30 @@ public class AppSettings
     public bool MasterPasswordEnabled { get; set; } = false;
 }
 
+public class SshTunnelRule
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public string SshBookmarkId { get; set; } = string.Empty;
+    public string Type { get; set; } = "Local"; // Local (-L) | Remote (-R) | Dynamic (-D SOCKS5)
+    public string BindHost { get; set; } = "127.0.0.1";
+    public int LocalPort { get; set; } = 8080;
+    public string RemoteHost { get; set; } = "127.0.0.1";
+    public int RemotePort { get; set; } = 80;
+    public bool AutoStartWithBookmark { get; set; } = false;
+    public string ProfileId { get; set; } = string.Empty;
+    public string Notes { get; set; } = string.Empty;
+}
+
+public sealed record JumpHostConfig(string Name, string Host, int Port, ResolvedCredentials Creds);
+
 public class AppVaultData
 {
     public AppSettings Settings { get; set; } = new();
     public List<Bookmark> Bookmarks { get; set; } = new();
     public List<SubnetRule> SubnetRules { get; set; } = new();
     public List<MacroDefinition> Macros { get; set; } = new();
+    public List<SshTunnelRule> Tunnels { get; set; } = new();
     public List<RecentHost> RecentHosts { get; set; } = new();
 }
 
@@ -212,6 +252,7 @@ public class ConnectRequest
 {
     public string? SessionId { get; set; }
     public string? BookmarkId { get; set; }
+    public string? JumpHostBookmarkId { get; set; }
     public ProtocolType Protocol { get; set; } = ProtocolType.Local;
     public string Host { get; set; } = string.Empty;
     public int Port { get; set; } = 0;

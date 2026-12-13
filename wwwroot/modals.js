@@ -1,5 +1,11 @@
 // Modals for AuraTerm: New Connection, Bookmarks, Subnet Rules, MobaXterm Macro Editor, Master Password
 window.AuraModals = (() => {
+  // Hardcoded author donation links (not exposed in Settings UI)
+  const DONATE_LINKS = [
+    { id: 'dalink', label: 'DaLink', title: 'DaLink / DonationAlerts', url: 'https://dalink.to/evil__raven', qr: 'assets/donate-dalink-qr.png' },
+    { id: 'donatty', label: 'Donatty', title: 'Donatty', url: 'https://donatty.com/vibe_coder', qr: 'assets/donate-donatty-qr.png' }
+  ];
+
   const backdrop = () => document.getElementById('modal-backdrop');
   const subBackdrop = () => document.getElementById('submodal-backdrop');
 
@@ -23,18 +29,107 @@ window.AuraModals = (() => {
     el.innerHTML = '';
   }
 
-  function showModal(html, wide = false) {
+  function showModal(html, opts = false) {
     const el = backdrop();
-    el.innerHTML = `<div class="modal ${wide ? 'wide' : ''}">${html}</div>`;
+    const isWide = opts === true || (opts && opts.wide);
+    const customWidth = (opts && typeof opts === 'object' && opts.width) ? `style="max-width:${opts.width};width:92vw;"` : '';
+    el.innerHTML = `<div class="modal ${isWide ? 'wide' : ''}" ${customWidth}>${html}</div>`;
     el.classList.remove('hidden');
     el.onclick = e => { if (e.target === el) closeModal(); };
+    window.AuraI18n?.translateSubtree?.(el);
   }
 
-  function showSubModal(html) {
+  function showSubModal(html, opts = null) {
     const el = subBackdrop();
-    el.innerHTML = `<div class="modal" style="max-width:520px;">${html}</div>`;
+    const w = (opts && typeof opts === 'object' && opts.width) ? opts.width : '520px';
+    el.innerHTML = `<div class="modal" style="max-width:${w};width:92vw;">${html}</div>`;
     el.classList.remove('hidden');
     el.onclick = e => { if (e.target === el) closeSubModal(); };
+    window.AuraI18n?.translateSubtree?.(el);
+  }
+
+  function renderDonateCardHtml(prefix) {
+    const first = DONATE_LINKS[0];
+    return `
+      <div style="width:100%;max-width:480px;background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:14px 16px;text-align:left;display:flex;align-items:center;gap:16px;margin:0 auto;">
+        <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:8px;">
+          <div style="font-weight:700;font-size:13.5px;color:var(--text);">☕ Поддержать разработку AuraTerm</div>
+          <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
+            AuraTerm бесплатен и без подписок. Если программа экономит вам время в работе, вы можете поддержать выход новых функций и обновлений.
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px;">
+            ${DONATE_LINKS.map((d, idx) => `
+              <a href="${d.url}" target="_blank" rel="noopener noreferrer" class="btn ${idx === 0 ? 'btn-primary' : ''}" style="text-decoration:none;height:30px;padding:0 11px;font-size:12px;" title="${esc(d.title)}">❤ ${esc(d.label)}</a>
+            `).join('')}
+            <button type="button" class="mini-btn" id="${prefix}-copy-donate" title="Скопировать ссылку активного QR">📋</button>
+          </div>
+        </div>
+        <div style="flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:6px;">
+          <div id="${prefix}-qr-box" style="background:#ffffff;padding:4px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);box-shadow:0 4px 14px rgba(0,0,0,0.25);display:flex;align-items:center;justify-content:center;cursor:zoom-in;" title="Отсканируйте камерой телефона (нажмите, чтобы увеличить QR)">
+            <img id="${prefix}-qr-img" src="${first.qr}" alt="QR" style="width:124px;height:124px;display:block;image-rendering:auto;" />
+          </div>
+          <div style="display:flex;gap:4px;" id="${prefix}-qr-tabs">
+            ${DONATE_LINKS.map((d, idx) => `
+              <button type="button" class="btn" data-dqr="${d.id}" style="height:21px;padding:0 8px;font-size:10.5px;border-radius:6px;${idx === 0 ? 'background:var(--accent-soft);color:var(--accent);border-color:var(--accent);' : ''}">${esc(d.label)}</button>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindDonateCardEvents(app, prefix) {
+    let activeIdx = 0;
+    const qrImg = document.getElementById(`${prefix}-qr-img`);
+    const tabsWrap = document.getElementById(`${prefix}-qr-tabs`);
+    const syncTabs = () => {
+      const cur = DONATE_LINKS[activeIdx] || DONATE_LINKS[0];
+      if (qrImg) qrImg.src = cur.qr;
+      if (tabsWrap) {
+        tabsWrap.querySelectorAll('[data-dqr]').forEach((b, i) => {
+          const on = i === activeIdx;
+          b.style.background = on ? 'var(--accent-soft)' : '';
+          b.style.color = on ? 'var(--accent)' : '';
+          b.style.borderColor = on ? 'var(--accent)' : '';
+        });
+      }
+    };
+    if (tabsWrap) {
+      tabsWrap.querySelectorAll('[data-dqr]').forEach((btn, i) => {
+        btn.onclick = () => { activeIdx = i; syncTabs(); };
+      });
+    }
+    const donCopyBtn = document.getElementById(`${prefix}-copy-donate`);
+    if (donCopyBtn) {
+      donCopyBtn.onclick = () => {
+        const cur = DONATE_LINKS[activeIdx] || DONATE_LINKS[0];
+        navigator.clipboard.writeText(cur.url).catch(() => {});
+        app.toast(`Ссылка ${cur.label} скопирована: ${cur.url}`, 'success');
+      };
+    }
+    const qrBox = document.getElementById(`${prefix}-qr-box`);
+    if (qrBox) {
+      qrBox.onclick = () => {
+        const cur = DONATE_LINKS[activeIdx] || DONATE_LINKS[0];
+        showSubModal(`
+          <div class="modal-header">
+            <div class="modal-title">☕ QR-код поддержки (${esc(cur.label)})</div>
+            <button class="mini-btn" id="sm-close">✕</button>
+          </div>
+          <div class="modal-body" style="align-items:center;text-align:center;gap:12px;padding:20px;">
+            <div style="background:#ffffff;padding:8px;border-radius:14px;display:inline-flex;box-shadow:0 8px 24px rgba(0,0,0,0.3);">
+              <img src="${cur.qr}" alt="QR" style="width:240px;height:240px;display:block;image-rendering:auto;" />
+            </div>
+            <div style="font-family:var(--font-mono);font-size:12.5px;color:var(--accent);">${esc(cur.url)}</div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn-primary" id="sm-cancel">Закрыть</button>
+          </div>
+        `);
+        document.getElementById('sm-close').onclick = closeSubModal;
+        document.getElementById('sm-cancel').onclick = closeSubModal;
+      };
+    }
   }
 
   // ==================== 1. NEW CONNECTION MODAL ====================
@@ -117,6 +212,14 @@ window.AuraModals = (() => {
             <input id="nc-key" class="input mono" placeholder="C:\Users\...\id_ed25519" />
           </div>
 
+          <div class="form-field full" id="nc-jump-wrap" style="display:none;">
+            <label>🛡 Jump Host / Bastion (подключение через промежуточный SSH-сервер)</label>
+            <select id="nc-jump">
+              <option value="">— Прямое подключение —</option>
+              ${(app.state.bookmarks || []).filter(b => b.protocol === 'Ssh').map(b => `<option value="${esc(b.id)}">↪ ${esc(b.name)} (${esc(b.host)}:${b.port || 22})</option>`).join('')}
+            </select>
+          </div>
+
           <div class="form-field full">
             <label class="checkbox-row">
               <input type="checkbox" id="nc-split" ${defaults.openInSplit ? 'checked' : ''} />
@@ -153,6 +256,8 @@ window.AuraModals = (() => {
       document.getElementById('nc-user-wrap').style.display = (isAuth || p === 'Rdp') ? '' : 'none';
       document.getElementById('nc-pass-wrap').style.display = isAuth ? '' : 'none';
       document.getElementById('nc-key-wrap').style.display = p === 'Ssh' ? '' : 'none';
+      const jw = document.getElementById('nc-jump-wrap');
+      if (jw) jw.style.display = p === 'Ssh' ? '' : 'none';
       document.getElementById('nc-save-bm-row').style.display = p === 'Local' ? 'none' : '';
 
       const defPorts = { Ssh: 22, Telnet: 23, RawTcp: 80, Rdp: 3389, Web: 443 };
@@ -210,6 +315,7 @@ window.AuraModals = (() => {
         username: document.getElementById('nc-user').value.trim(),
         password: document.getElementById('nc-pass').value,
         privateKeyPath: document.getElementById('nc-key').value.trim(),
+        jumpHostBookmarkId: p === 'Ssh' ? (document.getElementById('nc-jump')?.value || '') : '',
         shellCommand: document.getElementById('nc-shell').value,
         serialBaudRate: parseInt(document.getElementById('nc-baud').value, 10) || 115200
       };
@@ -318,7 +424,25 @@ window.AuraModals = (() => {
           </div>
           <div class="form-field full">
             <label>SSH ключ (опционально)</label>
-            <input id="bm-key" class="input mono" value="${esc(bm.privateKeyPath || '')}" placeholder="C:\path\to\id_rsa" />
+            <div style="display:flex;gap:6px;">
+              <input id="bm-key" class="input mono" style="flex:1;" value="${esc(bm.privateKeyPath || '')}" placeholder="C:\path\to\id_ed25519" />
+              <button class="btn" id="bm-pick-key" type="button" style="white-space:nowrap;" title="Выбрать или создать ключ в Менеджере SSH-ключей">🔑 Ключи…</button>
+            </div>
+          </div>
+          <div class="form-field full" id="bm-jump-wrap" style="display:${bm.protocol === 'Ssh' ? '' : 'none'};">
+            <label>🛡 Jump Host / Bastion (опционально — вход через другой SSH-сервер)</label>
+            <select id="bm-jump">
+              <option value="">— Прямое подключение —</option>
+              ${(app.state.bookmarks || []).filter(b => b.protocol === 'Ssh' && b.id !== existing?.id).map(b => `<option value="${esc(b.id)}" ${bm.jumpHostBookmarkId === b.id ? 'selected' : ''}>↪ ${esc(b.name)} (${esc(b.host)}:${b.port || 22})</option>`).join('')}
+            </select>
+          </div>
+          <div class="form-field full">
+            <label>🔄 Авто-реконнект при обрыве связи</label>
+            <select id="bm-autoreconn">
+              <option value="" ${!bm.autoReconnectMode ? 'selected' : ''}>По глобальной настройке</option>
+              <option value="on" ${bm.autoReconnectMode === 'on' ? 'selected' : ''}>Всегда переподключаться</option>
+              <option value="off" ${bm.autoReconnectMode === 'off' ? 'selected' : ''}>Отключить для этого хоста</option>
+            </select>
           </div>
           <div class="form-field">
             <label>Макрос автозапуска после входа</label>
@@ -397,12 +521,26 @@ window.AuraModals = (() => {
       };
     }
 
+    const bmPickKeyBtn = document.getElementById('bm-pick-key');
+    if (bmPickKeyBtn) {
+      bmPickKeyBtn.onclick = () => {
+        window.AuraProTools?.openSshKeysModal(app, pickedPath => {
+          const inp = document.getElementById('bm-key');
+          if (inp && pickedPath) inp.value = pickedPath;
+        });
+      };
+    }
+
     const protoEl = document.getElementById('bm-proto');
     const portEl = document.getElementById('bm-port');
     protoEl.onchange = () => {
       if (protoEl.value === 'Ssh' && (portEl.value === '23' || portEl.value === '80')) portEl.value = 22;
       if (protoEl.value === 'Telnet' && (portEl.value === '22' || portEl.value === '80')) portEl.value = 23;
       if (protoEl.value === 'RawTcp' && (portEl.value === '22' || portEl.value === '23')) portEl.value = 80;
+      if (protoEl.value === 'Rdp' && ['22', '23', '80', '443'].includes(portEl.value)) portEl.value = 3389;
+      if (protoEl.value === 'Web' && ['22', '23', '3389'].includes(portEl.value)) portEl.value = 443;
+      const bjw = document.getElementById('bm-jump-wrap');
+      if (bjw) bjw.style.display = protoEl.value === 'Ssh' ? '' : 'none';
     };
 
     document.getElementById('bm-toggle-pw').onclick = () => {
@@ -428,6 +566,8 @@ window.AuraModals = (() => {
           password: document.getElementById('bm-pass').value,
           passwordChanged: true,
           privateKeyPath: document.getElementById('bm-key').value.trim(),
+          jumpHostBookmarkId: protoEl.value === 'Ssh' ? (document.getElementById('bm-jump')?.value || '') : '',
+          autoReconnectMode: document.getElementById('bm-autoreconn')?.value || '',
           group: document.getElementById('bm-group').value.trim() || 'Общие',
           isPinned: document.getElementById('bm-pinned').checked,
           color: selectedColor,
@@ -1598,7 +1738,7 @@ window.AuraModals = (() => {
         <div class="brand-logo" style="width:56px;height:56px;border-radius:16px;font-size:24px;margin:0 auto;">&gt;_</div>
         <div>
           <h2 style="font-size:20px;font-weight:700;letter-spacing:-0.02em;">AuraTerm</h2>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Версия 1.0 • Портативный сетевой терминал и SFTP-клиент</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Версия 2.1 • Портативный сетевой терминал и SFTP-клиент</div>
         </div>
         <div style="background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:14px 16px;text-align:left;display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1622,9 +1762,10 @@ window.AuraModals = (() => {
             </div>
           </div>
         </div>
+        ${renderDonateCardHtml('about')}
         <div style="font-size:11.5px;color:var(--text-muted);line-height:1.5;">
-          SSH • Telnet (RFC 854 / NAWS) • SFTP / SCP • Serial COM • ConPTY<br>
-          Автологин по подсетям CIDR • Макросы • Шифрование AES-256-GCM
+          SSH • Telnet (RFC 854 / NAWS) • SFTP / SCP • Serial COM • RDP • Web • ConPTY<br>
+          Автологин по подсетям CIDR • Макросы и таймеры • Шифрование AES-256-GCM
         </div>
       </div>
       <div class="modal-footer">
@@ -1645,6 +1786,7 @@ window.AuraModals = (() => {
         app.toast('GitHub скопирован: https://github.com/Corvus-Malus', 'success');
       };
     }
+    bindDonateCardEvents(app, 'about');
   }
 
   function regexToSimpleWords(rx, fallback) {
@@ -2410,10 +2552,17 @@ window.AuraModals = (() => {
           </div>
           <div class="setting-row-card">
             <div class="setting-row-info">
+              <div class="setting-row-title">Всплывающие подсказки при наведении</div>
+              <div class="setting-row-desc">Показывать текстовые подсказки (tooltips) при наведении мыши на кнопки, иконки и карточки.</div>
+            </div>
+            ${toggleHtml('sw-show-tooltips', s.showTooltips !== false)}
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
               <div class="setting-row-title">Скругление углов окна (Windows 11)</div>
               <div class="setting-row-desc">Опциональные мягкие скруглённые углы контура окна через нативный Windows DWM (применяется мгновенно без нагрузки).</div>
             </div>
-            ${toggleHtml('sw-rounded-corners', !!s.roundedWindowCorners)}
+            ${toggleHtml('sw-rounded-corners', s.roundedWindowCorners !== false)}
           </div>
           <div class="setting-row-card">
             <div class="setting-row-info">
@@ -2473,6 +2622,11 @@ window.AuraModals = (() => {
           try { localStorage.setItem('auraterm_active_tab_accent', s.activeTabAccent ? '1' : '0'); } catch {}
           persistAll();
         };
+        document.getElementById('sw-show-tooltips').onchange = e => {
+          s.showTooltips = e.target.checked;
+          try { localStorage.setItem('auraterm_show_tooltips', s.showTooltips ? '1' : '0'); } catch {}
+          persistAll();
+        };
         document.getElementById('sw-rounded-corners').onchange = e => {
           s.roundedWindowCorners = e.target.checked;
           persistAll();
@@ -2499,10 +2653,37 @@ window.AuraModals = (() => {
         const curOv = (s.terminalSurfaceOverride || 'theme').trim();
         const isHexOv = /^#[0-9a-fA-F]{6}$/.test(curOv);
         const ovMode = isHexOv ? 'custom' : (['black', 'graphite', 'navy', 'paper'].includes(curOv) ? curOv : 'theme');
+        const fontPresets = [
+          { val: "'Cascadia Mono', Consolas, monospace", label: 'Cascadia Mono (Windows 11)' },
+          { val: "'Cascadia Code', Consolas, monospace", label: 'Cascadia Code' },
+          { val: "'JetBrains Mono', Consolas, monospace", label: 'JetBrains Mono' },
+          { val: "Consolas, monospace", label: 'Consolas' },
+          { val: "'Fira Code', Consolas, monospace", label: 'Fira Code' },
+          { val: "'Hack', Consolas, monospace", label: 'Hack' },
+          { val: "'Source Code Pro', Consolas, monospace", label: 'Source Code Pro' },
+          { val: "'Ubuntu Mono', Consolas, monospace", label: 'Ubuntu Mono' },
+          { val: "'Lucida Console', monospace", label: 'Lucida Console' },
+          { val: "'Courier New', monospace", label: 'Courier New' }
+        ];
+        const curFont = s.fontFamily || fontPresets[0].val;
+        const isPresetFont = fontPresets.some(f => f.val === curFont);
+        let curFw = s.terminalFontWeight;
+        try { if (!curFw) curFw = localStorage.getItem('auraterm_term_font_weight') || '400'; } catch { curFw = curFw || '400'; }
+        let curItalic = s.terminalItalic;
+        try { if (curItalic === undefined) curItalic = localStorage.getItem('auraterm_term_italic') === '1'; } catch { curItalic = false; }
+        let curLs = s.letterSpacing;
+        try {
+          if (curLs === undefined || curLs === null) {
+            const v = localStorage.getItem('auraterm_term_letter_spacing');
+            curLs = v !== null ? parseFloat(v) : 0;
+          }
+        } catch { curLs = 0; }
+        const curLh = parseFloat(s.lineHeight) || 1.25;
+
         contentEl.innerHTML = `
           <div>
             <div class="settings-pane-title">Терминал и шрифт</div>
-            <div class="settings-pane-sub">Внешний вид командной строки (шрифт также меняется через Ctrl/Shift + Колёсико).</div>
+            <div class="settings-pane-sub">Внешний вид командной строки (шрифт также меняется через Ctrl/Shift + Колёсико). Копирование всегда отдаёт чистый текст UTF-8 без искажений.</div>
           </div>
           <div class="setting-row-card">
             <div class="setting-row-info">
@@ -2525,17 +2706,36 @@ window.AuraModals = (() => {
           <div class="setting-row-card">
             <div class="setting-row-info">
               <div class="setting-row-title">Шрифт терминала</div>
-              <div class="setting-row-desc">Моноширинный шрифт внутри всех вкладок и сплит-окон.</div>
+              <div class="setting-row-desc">Моноширинный шрифт внутри всех вкладок и сплит-окон (можно указать любой установленный в Windows).</div>
+            </div>
+            <div class="setting-row-ctrl" style="display:flex;flex-direction:column;gap:6px;align-items:stretch;">
+              <select id="sw-t-font">
+                ${fontPresets.map(f => `<option value="${esc(f.val)}" ${curFont === f.val ? 'selected' : ''}>${esc(f.label)}</option>`).join('')}
+                <option value="__custom__" ${!isPresetFont ? 'selected' : ''}>Свой шрифт Windows…</option>
+              </select>
+              <input id="sw-t-font-custom" class="input mono" value="${esc(curFont)}" placeholder="Например: 'DejaVu Sans Mono', monospace" style="display:${!isPresetFont ? '' : 'none'};height:30px;font-size:12px;" />
+            </div>
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Насыщенность шрифта (жирность)</div>
+              <div class="setting-row-desc">Делает текст в консоли тоньше или жирнее только визуально — при копировании всегда сохраняется обычный чистый текст.</div>
             </div>
             <div class="setting-row-ctrl">
-              <select id="sw-t-font">
-                <option value="'Cascadia Mono', Consolas, monospace" ${(s.fontFamily || '').includes('Cascadia') ? 'selected' : ''}>Cascadia Mono</option>
-                <option value="'JetBrains Mono', Consolas, monospace" ${(s.fontFamily || '').includes('JetBrains') ? 'selected' : ''}>JetBrains Mono</option>
-                <option value="Consolas, monospace" ${s.fontFamily === 'Consolas, monospace' ? 'selected' : ''}>Consolas</option>
-                <option value="'Fira Code', Consolas, monospace" ${(s.fontFamily || '').includes('Fira') ? 'selected' : ''}>Fira Code</option>
-                <option value="'Courier New', monospace" ${(s.fontFamily || '').includes('Courier') ? 'selected' : ''}>Courier New</option>
+              <select id="sw-t-weight">
+                <option value="400" ${curFw === '400' || curFw === 'normal' ? 'selected' : ''}>Обычный (400)</option>
+                <option value="500" ${curFw === '500' ? 'selected' : ''}>Средний (500)</option>
+                <option value="600" ${curFw === '600' ? 'selected' : ''}>Полужирный (600)</option>
+                <option value="700" ${curFw === '700' || curFw === 'bold' ? 'selected' : ''}>Жирный (700)</option>
               </select>
             </div>
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Курсивный шрифт в консоли</div>
+              <div class="setting-row-desc">Визуальный наклон текста в терминале (на копирование и буфер обмена никак не влияет).</div>
+            </div>
+            ${toggleHtml('sw-t-italic', !!curItalic)}
           </div>
           <div class="setting-row-card">
             <div class="setting-row-info">
@@ -2545,6 +2745,28 @@ window.AuraModals = (() => {
             <div class="setting-row-ctrl">
               <input type="range" id="sw-t-fsize" min="10" max="24" value="${s.fontSize || 14}" style="flex:1;" />
               <span id="sw-t-fsize-val" style="font-family:var(--font-mono);min-width:38px;text-align:right;">${s.fontSize || 14}px</span>
+            </div>
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Межстрочный и межбуквенный интервал</div>
+              <div class="setting-row-desc">Плотность строк и расстояние между символами для комфортного чтения таблиц и логов.</div>
+            </div>
+            <div class="setting-row-ctrl" style="display:flex;gap:6px;">
+              <select id="sw-t-lineh" style="flex:1;" title="Высота строки">
+                <option value="1.05" ${Math.abs(curLh - 1.05) < 0.04 ? 'selected' : ''}>Строки: 1.05 (плотно)</option>
+                <option value="1.15" ${Math.abs(curLh - 1.15) < 0.04 ? 'selected' : ''}>Строки: 1.15</option>
+                <option value="1.25" ${Math.abs(curLh - 1.25) < 0.04 ? 'selected' : ''}>Строки: 1.25 (стандарт)</option>
+                <option value="1.4" ${Math.abs(curLh - 1.4) < 0.04 ? 'selected' : ''}>Строки: 1.40 (просторно)</option>
+                <option value="1.55" ${Math.abs(curLh - 1.55) < 0.04 ? 'selected' : ''}>Строки: 1.55</option>
+              </select>
+              <select id="sw-t-lettersp" style="width:110px;" title="Межбуквенный интервал">
+                <option value="0" ${Number(curLs) === 0 ? 'selected' : ''}>Буквы: 0px</option>
+                <option value="0.5" ${Number(curLs) === 0.5 ? 'selected' : ''}>+0.5px</option>
+                <option value="1" ${Number(curLs) === 1 ? 'selected' : ''}>+1px</option>
+                <option value="1.5" ${Number(curLs) === 1.5 ? 'selected' : ''}>+1.5px</option>
+                <option value="2" ${Number(curLs) === 2 ? 'selected' : ''}>+2px</option>
+              </select>
             </div>
           </div>
           <div class="setting-row-card">
@@ -2610,7 +2832,44 @@ window.AuraModals = (() => {
             persistAll();
           };
         }
-        document.getElementById('sw-t-font').onchange = e => { s.fontFamily = e.target.value; persistAll(); };
+        const swFontSel = document.getElementById('sw-t-font');
+        const swFontCust = document.getElementById('sw-t-font-custom');
+        if (swFontSel) {
+          swFontSel.onchange = e => {
+            if (e.target.value === '__custom__') {
+              if (swFontCust) { swFontCust.style.display = ''; swFontCust.focus(); }
+            } else {
+              if (swFontCust) swFontCust.style.display = 'none';
+              s.fontFamily = e.target.value;
+              persistAll();
+            }
+          };
+        }
+        if (swFontCust) {
+          swFontCust.onchange = () => {
+            const v = swFontCust.value.trim();
+            if (v) { s.fontFamily = v; persistAll(); }
+          };
+        }
+        document.getElementById('sw-t-weight').onchange = e => {
+          s.terminalFontWeight = e.target.value || '400';
+          try { localStorage.setItem('auraterm_term_font_weight', s.terminalFontWeight); } catch {}
+          persistAll();
+        };
+        document.getElementById('sw-t-italic').onchange = e => {
+          s.terminalItalic = !!e.target.checked;
+          try { localStorage.setItem('auraterm_term_italic', s.terminalItalic ? '1' : '0'); } catch {}
+          persistAll();
+        };
+        document.getElementById('sw-t-lineh').onchange = e => {
+          s.lineHeight = parseFloat(e.target.value) || 1.25;
+          persistAll();
+        };
+        document.getElementById('sw-t-lettersp').onchange = e => {
+          s.letterSpacing = parseFloat(e.target.value) || 0;
+          try { localStorage.setItem('auraterm_term_letter_spacing', String(s.letterSpacing)); } catch {}
+          persistAll();
+        };
         document.getElementById('sw-t-fsize').oninput = e => {
           s.fontSize = parseInt(e.target.value, 10) || 14;
           document.getElementById('sw-t-fsize-val').textContent = s.fontSize + 'px';
@@ -2821,6 +3080,25 @@ window.AuraModals = (() => {
           </div>
           <div class="setting-row-card">
             <div class="setting-row-info">
+              <div class="setting-row-title">🚇 SSH-туннели (Local -L / Remote -R / SOCKS5 -D)</div>
+              <div class="setting-row-desc">Защищённый проброс портов к БД, веб-админкам за NAT и локальный SOCKS5-прокси через ваши SSH-серверы (с поддержкой Jump Host).</div>
+            </div>
+            <button class="btn btn-primary" id="sw-open-tunnels">🚇 Менеджер туннелей…</button>
+          </div>
+          <div class="setting-row-card" style="flex-wrap:wrap;gap:8px;">
+            <div class="setting-row-info" style="min-width:220px;">
+              <div class="setting-row-title">🛠 Инструменты инженера (активируются по запросу)</div>
+              <div class="setting-row-desc">Сервер прошивок TFTP/HTTP, генератор SSH-ключей, умные триггеры-реакции и сравнение конфигов.</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn" id="sw-open-fileserver">📡 TFTP / HTTP</button>
+              <button class="btn" id="sw-open-sshkeys">🔑 SSH-ключи</button>
+              <button class="btn" id="sw-open-autorespond">⚡ Триггеры</button>
+              <button class="btn" id="sw-open-diff">📊 Diff</button>
+            </div>
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
               <div class="setting-row-title">Мониторинг SSH-сервера / роутера</div>
               <div class="setting-row-desc">Читает /proc в памяти (< 0.1% CPU). При выключении — 0 запросов на устройство.</div>
             </div>
@@ -2858,6 +3136,27 @@ window.AuraModals = (() => {
                 <option value="60" ${(!s.keepAliveIntervalSec || s.keepAliveIntervalSec === 60) ? 'selected' : ''}>Каждые 60 сек</option>
                 <option value="120" ${s.keepAliveIntervalSec === 120 ? 'selected' : ''}>Каждые 2 мин</option>
                 <option value="300" ${s.keepAliveIntervalSec === 300 ? 'selected' : ''}>Каждые 5 мин</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">🔄 Авто-реконнект при обрыве связи</div>
+              <div class="setting-row-desc">Если роутер/VPS перезагрузился или пропал VPN, вкладка сама переподключится с обратным отсчётом и кнопкой отмены (не дублирует Keep-Alive).</div>
+            </div>
+            ${toggleHtml('sw-ar-on', s.autoReconnectEnabled !== false)}
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Задержка и попытки авто-реконнекта</div>
+              <div class="setting-row-desc">Через сколько секунд пробовать восстановить связь и сколько попыток делать.</div>
+            </div>
+            <div class="setting-row-ctrl" style="gap:6px;">
+              <select id="sw-ar-delay" style="width:auto;">
+                ${[3, 5, 10, 15, 30].map(v => `<option value="${v}" ${(s.autoReconnectDelaySec || 5) === v ? 'selected' : ''}>Через ${v} с</option>`).join('')}
+              </select>
+              <select id="sw-ar-max" style="width:auto;">
+                ${[3, 5, 10, 20].map(v => `<option value="${v}" ${(s.autoReconnectMaxAttempts || 5) === v ? 'selected' : ''}>${v} попыток</option>`).join('')}
               </select>
             </div>
           </div>
@@ -2957,10 +3256,23 @@ window.AuraModals = (() => {
         };
         updateLogStats();
 
+        const swTunBtn = document.getElementById('sw-open-tunnels');
+        if (swTunBtn) swTunBtn.onclick = () => openTunnelsModal(app);
+        const swFsBtn = document.getElementById('sw-open-fileserver');
+        if (swFsBtn) swFsBtn.onclick = () => window.AuraProTools?.openFileServerModal(app);
+        const swSkBtn = document.getElementById('sw-open-sshkeys');
+        if (swSkBtn) swSkBtn.onclick = () => window.AuraProTools?.openSshKeysModal(app);
+        const swArBtn = document.getElementById('sw-open-autorespond');
+        if (swArBtn) swArBtn.onclick = () => window.AuraProTools?.openAutoRespondModal(app);
+        const swDiffBtn = document.getElementById('sw-open-diff');
+        if (swDiffBtn) swDiffBtn.onclick = () => window.AuraProTools?.openConfigDiffModal(app);
         document.getElementById('sw-mon-on').onchange = e => { s.enableServerMonitoring = e.target.checked; persistAll(); window.AuraSftpMonitor?.refreshMonitoringSettings(); };
         document.getElementById('sw-mon-int').onchange = e => { s.monitoringIntervalSec = parseInt(e.target.value, 10) || 5; persistAll(); window.AuraSftpMonitor?.refreshMonitoringSettings(); };
         document.getElementById('sw-ka-on').onchange = e => { s.enableKeepAlive = e.target.checked; persistAll(); };
         document.getElementById('sw-ka-int').onchange = e => { s.keepAliveIntervalSec = parseInt(e.target.value, 10) || 60; persistAll(); };
+        document.getElementById('sw-ar-on').onchange = e => { s.autoReconnectEnabled = e.target.checked; persistAll(); };
+        document.getElementById('sw-ar-delay').onchange = e => { s.autoReconnectDelaySec = parseInt(e.target.value, 10) || 5; persistAll(); };
+        document.getElementById('sw-ar-max').onchange = e => { s.autoReconnectMaxAttempts = parseInt(e.target.value, 10) || 5; persistAll(); };
         document.getElementById('sw-log-on').onchange = e => { s.enableSessionLogging = e.target.checked; persistAll(); };
         document.getElementById('sw-log-max-files').onchange = e => { s.maxSessionLogFiles = parseInt(e.target.value, 10) || 50; persistAll(); setTimeout(updateLogStats, 300); };
         document.getElementById('sw-log-max-days').onchange = e => { s.maxSessionLogAgeDays = parseInt(e.target.value, 10); persistAll(); setTimeout(updateLogStats, 300); };
@@ -3387,10 +3699,10 @@ window.AuraModals = (() => {
           <div style="text-align:center;padding:18px 10px;display:flex;flex-direction:column;align-items:center;gap:14px;">
             <div class="brand-logo" style="width:60px;height:60px;border-radius:18px;font-size:24px;">&gt;_</div>
             <div>
-              <div style="font-size:1.35rem;font-weight:700;">AuraTerm v2</div>
+              <div style="font-size:1.35rem;font-weight:700;">AuraTerm v2.1</div>
               <div style="font-size:0.9rem;color:var(--text-muted);margin-top:3px;">Портативный сетевой терминал, SFTP-клиент и менеджер подсетей</div>
             </div>
-            <div style="width:100%;max-width:420px;background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:16px;text-align:left;display:flex;flex-direction:column;gap:10px;">
+            <div style="width:100%;max-width:460px;background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:16px;text-align:left;display:flex;flex-direction:column;gap:10px;">
               <div style="display:flex;justify-content:space-between;">
                 <span style="color:var(--text-muted);">Разработчик</span>
                 <span style="font-weight:600;">Adam Dudarov</span>
@@ -3412,6 +3724,7 @@ window.AuraModals = (() => {
                 </div>
               </div>
             </div>
+            ${renderDonateCardHtml('sw')}
           </div>
         `;
         document.getElementById('sw-copy-mail').onclick = () => {
@@ -3425,7 +3738,9 @@ window.AuraModals = (() => {
             app.toast('GitHub скопирован: https://github.com/Corvus-Malus', 'success');
           };
         }
+        bindDonateCardEvents(app, 'sw');
       }
+      window.AuraI18n?.translateSubtree?.(contentEl);
     }
 
     renderNav();
@@ -4300,6 +4615,256 @@ window.AuraModals = (() => {
     runSearch();
   }
 
+  // ==================== 16. SSH TUNNELS MANAGER MODAL ====================
+  function openTunnelsModal(app) {
+    const sshBookmarks = (app.state.bookmarks || []).filter(b => b.protocol === 'Ssh');
+    let editingId = null;
+
+    showModal(`
+      <div class="modal-header">
+        <div class="modal-title">🚇 Менеджер SSH-туннелей (Port Forwarding & SOCKS5)</div>
+        <button class="mini-btn" id="m-close">✕</button>
+      </div>
+      <div class="modal-body" style="gap:12px;">
+        <div style="font-size:12px;color:var(--text-muted);line-height:1.45;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:9px 12px;">
+          <b>Local (-L)</b> — проброс удалённого порта на ваш ПК (например, <code>127.0.0.1:8080 → 10.0.0.5:80</code>). &nbsp;
+          <b>Remote (-R)</b> — проброс вашего порта на сервер. &nbsp;
+          <b>SOCKS5 (-D)</b> — защищённый прокси через SSH-сервер.
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <div style="font-size:12.5px;font-weight:600;" id="tun-count-lbl">Сохранённые туннели</div>
+          <button class="btn btn-primary" id="tun-new-btn" style="height:30px;padding:0 12px;">＋ Новый туннель</button>
+        </div>
+        <div id="tun-list" style="display:flex;flex-direction:column;gap:8px;max-height:290px;overflow-y:auto;"></div>
+        <div id="tun-editor" style="display:none;background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:12px 14px;flex-direction:column;gap:10px;">
+          <div style="font-weight:600;font-size:13px;" id="tun-ed-title">Новый SSH-туннель</div>
+          <div class="form-grid">
+            <div class="form-field">
+              <label>Название</label>
+              <input id="tun-name" class="input" placeholder="Например: Админка OLT или SOCKS5 VPS" />
+            </div>
+            <div class="form-field">
+              <label>SSH-сервер (из закладок)</label>
+              <select id="tun-bm">
+                <option value="">— выберите SSH-закладку —</option>
+                ${sshBookmarks.map(b => `<option value="${esc(b.id)}">${esc(b.name)} (${esc(b.host)}:${b.port || 22})</option>`).join('')}
+              </select>
+            </div>
+            <div class="form-field full">
+              <label>Режим туннеля</label>
+              <select id="tun-type">
+                <option value="Local">Local (-L) — Доступ к удалённому порту с вашего ПК</option>
+                <option value="Dynamic">Dynamic (-D) — Локальный защищённый SOCKS5-прокси</option>
+                <option value="Remote">Remote (-R) — Проброс локального порта на удалённый сервер</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label id="tun-bind-lbl">Локальный адрес (Bind)</label>
+              <input id="tun-bind" class="input mono" value="127.0.0.1" />
+            </div>
+            <div class="form-field">
+              <label id="tun-lport-lbl">Локальный порт</label>
+              <input id="tun-lport" type="number" min="1" max="65535" class="input mono" value="8080" />
+            </div>
+            <div class="form-field" id="tun-rhost-wrap">
+              <label id="tun-rhost-lbl">Целевой хост (за SSH-сервером)</label>
+              <input id="tun-rhost" class="input mono" value="127.0.0.1" placeholder="127.0.0.1 или 10.0.0.5" />
+            </div>
+            <div class="form-field" id="tun-rport-wrap">
+              <label id="tun-rport-lbl">Целевой порт</label>
+              <input id="tun-rport" type="number" min="1" max="65535" class="input mono" value="80" />
+            </div>
+            <div class="form-field full">
+              <label class="checkbox-row">
+                <input type="checkbox" id="tun-autostart" />
+                Автоматически запускать туннель при подключении к этой SSH-закладке
+              </label>
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button class="btn" id="tun-ed-cancel">Отмена</button>
+            <button class="btn btn-primary" id="tun-ed-save">✓ Сохранить туннель</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="m-cancel">Закрыть</button>
+      </div>
+    `, true);
+
+    const listEl = document.getElementById('tun-list');
+    const editorEl = document.getElementById('tun-editor');
+    const typeEl = document.getElementById('tun-type');
+
+    function syncTypeFields() {
+      const t = typeEl.value;
+      const isDyn = t === 'Dynamic';
+      document.getElementById('tun-rhost-wrap').style.display = isDyn ? 'none' : '';
+      document.getElementById('tun-rport-wrap').style.display = isDyn ? 'none' : '';
+      if (isDyn) {
+        document.getElementById('tun-lport-lbl').textContent = 'Порт SOCKS5-прокси';
+        if (document.getElementById('tun-lport').value === '8080') document.getElementById('tun-lport').value = '1080';
+      } else if (t === 'Remote') {
+        document.getElementById('tun-lport-lbl').textContent = 'Локальный порт (цель на ПК)';
+        document.getElementById('tun-rhost-lbl').textContent = 'Локальный хост (обычно 127.0.0.1)';
+        document.getElementById('tun-rport-lbl').textContent = 'Удалённый порт на SSH-сервере';
+      } else {
+        document.getElementById('tun-lport-lbl').textContent = 'Локальный порт на вашем ПК';
+        document.getElementById('tun-rhost-lbl').textContent = 'Целевой хост (за SSH-сервером)';
+        document.getElementById('tun-rport-lbl').textContent = 'Целевой порт';
+      }
+    }
+    typeEl.onchange = syncTypeFields;
+
+    function openEditor(t) {
+      if (!sshBookmarks.length) {
+        app.toast('Сначала сохраните хотя бы одну SSH-закладку.', 'warning');
+        return;
+      }
+      editingId = t ? t.id : null;
+      document.getElementById('tun-ed-title').textContent = t ? `Редактировать туннель «${t.name}»` : 'Новый SSH-туннель';
+      document.getElementById('tun-name').value = t ? t.name : '';
+      document.getElementById('tun-bm').value = t ? t.sshBookmarkId : (sshBookmarks[0]?.id || '');
+      typeEl.value = t ? (t.type || 'Local') : 'Local';
+      document.getElementById('tun-bind').value = t ? (t.bindHost || '127.0.0.1') : '127.0.0.1';
+      document.getElementById('tun-lport').value = t ? (t.localPort || 8080) : 8080;
+      document.getElementById('tun-rhost').value = t ? (t.remoteHost || '127.0.0.1') : '127.0.0.1';
+      document.getElementById('tun-rport').value = t ? (t.remotePort || 80) : 80;
+      document.getElementById('tun-autostart').checked = !!(t && t.autoStartWithBookmark);
+      syncTypeFields();
+      editorEl.style.display = 'flex';
+      setTimeout(() => document.getElementById('tun-name').focus(), 20);
+    }
+
+    function renderTunnels() {
+      const tunnels = (app.state.tunnels || []).filter(t => !app.matchesActiveProfile || app.matchesActiveProfile(t));
+      const statuses = app.state.tunnelStatuses || {};
+      const activeCnt = tunnels.filter(t => statuses[t.id]?.running).length;
+      const lbl = document.getElementById('tun-count-lbl');
+      if (lbl) lbl.textContent = `Туннели (${tunnels.length}) • активных: ${activeCnt}`;
+
+      if (!tunnels.length) {
+        listEl.innerHTML = `<div class="empty-hint">SSH-туннелей пока нет.<br>Нажмите <b>«＋ Новый туннель»</b>, чтобы пробросить порт (<code>-L</code> / <code>-R</code>) или поднять SOCKS5-прокси (<code>-D</code>).</div>`;
+        return;
+      }
+
+      listEl.innerHTML = tunnels.map(t => {
+        const bm = (app.state.bookmarks || []).find(b => b.id === t.sshBookmarkId);
+        const st = statuses[t.id] || { running: false, message: 'Остановлен' };
+        const route = t.type === 'Dynamic'
+          ? `SOCKS5 ${t.bindHost || '127.0.0.1'}:${t.localPort}`
+          : t.type === 'Remote'
+            ? `${bm ? bm.host : 'SSH'}:${t.remotePort} ➔ ${t.remoteHost || '127.0.0.1'}:${t.localPort}`
+            : `${t.bindHost || '127.0.0.1'}:${t.localPort} ➔ ${t.remoteHost || '127.0.0.1'}:${t.remotePort}`;
+        const copyVal = `${t.bindHost || '127.0.0.1'}:${t.localPort}`;
+        return `
+          <div class="list-card" style="padding:10px 12px;cursor:default;overflow:visible;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div style="min-width:0;flex:1;">
+                <div style="display:flex;align-items:center;gap:7px;">
+                  <span class="status-dot ${st.running ? 'connected' : ''}" style="flex-shrink:0;"></span>
+                  <span style="font-weight:600;">${esc(t.name)}</span>
+                  <span class="pill ${st.running ? 'green' : 'muted'}">${esc(t.type || 'Local')}</span>
+                  ${t.autoStartWithBookmark ? `<span class="pill" title="Автозапуск с SSH-закладкой">⚡ авто</span>` : ''}
+                </div>
+                <div style="font-family:var(--font-mono);font-size:11.5px;color:var(--text-muted);margin-top:4px;">
+                  ${esc(route)} · через <b>${esc(bm ? bm.name : 'не найдена')}</b>
+                </div>
+                ${st.message && !st.running && st.message !== 'Остановлен' ? `<div style="font-size:11px;color:var(--danger);margin-top:3px;">${esc(st.message)}</div>` : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                <button class="btn ${st.running ? 'btn-danger' : 'btn-primary'}" data-tun-toggle="${esc(t.id)}" style="height:28px;padding:0 10px;font-size:11.5px;">${st.running ? '■ Стоп' : '▶ Старт'}</button>
+                <button class="mini-btn" data-tun-copy="${esc(copyVal)}" title="Скопировать ${esc(copyVal)}">📋</button>
+                <button class="mini-btn" data-tun-edit="${esc(t.id)}" title="Редактировать">✎</button>
+                <button class="mini-btn del" data-tun-del="${esc(t.id)}" title="Удалить">✕</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      listEl.querySelectorAll('[data-tun-toggle]').forEach(btn => {
+        btn.onclick = async () => {
+          const id = btn.dataset.tunToggle;
+          const isRunning = !!(app.state.tunnelStatuses?.[id]?.running);
+          btn.disabled = true;
+          btn.textContent = isRunning ? '…' : 'Подкл…';
+          try {
+            const res = await app.rpc(isRunning ? 'stopTunnel' : 'startTunnel', { id });
+            if (res && res.statuses) app.state.tunnelStatuses = res.statuses;
+            app.updateTunnelStatusPill?.();
+            renderTunnels();
+            app.toast(isRunning ? 'Туннель остановлен' : `Туннель запущен: ${res.summary || ''}`, isRunning ? 'info' : 'success');
+          } catch (e) {
+            app.toast('Ошибка туннеля: ' + e.message, 'error');
+            renderTunnels();
+          }
+        };
+      });
+      listEl.querySelectorAll('[data-tun-copy]').forEach(btn => {
+        btn.onclick = () => {
+          navigator.clipboard.writeText(btn.dataset.tunCopy).catch(() => {});
+          app.toast('Адрес скопирован: ' + btn.dataset.tunCopy, 'success');
+        };
+      });
+      listEl.querySelectorAll('[data-tun-edit]').forEach(btn => {
+        btn.onclick = () => {
+          const t = (app.state.tunnels || []).find(x => x.id === btn.dataset.tunEdit);
+          if (t) openEditor(t);
+        };
+      });
+      listEl.querySelectorAll('[data-tun-del]').forEach(btn => {
+        btn.onclick = () => {
+          const id = btn.dataset.tunDel;
+          const t = (app.state.tunnels || []).find(x => x.id === id);
+          openConfirmModal('Удалить SSH-туннель?', `Удалить туннель «${t?.name || ''}»?`, '🗑 Удалить', async () => {
+            const res = await app.rpc('deleteTunnel', { id });
+            app.applyState(res);
+            renderTunnels();
+          });
+        };
+      });
+    }
+
+    document.getElementById('tun-new-btn').onclick = () => openEditor(null);
+    document.getElementById('tun-ed-cancel').onclick = () => { editorEl.style.display = 'none'; };
+    document.getElementById('tun-ed-save').onclick = async () => {
+      const name = document.getElementById('tun-name').value.trim();
+      const sshBookmarkId = document.getElementById('tun-bm').value;
+      if (!name) { app.toast('Укажите название туннеля.', 'warning'); return; }
+      if (!sshBookmarkId) { app.toast('Выберите SSH-закладку.', 'warning'); return; }
+      try {
+        const res = await app.rpc('saveTunnel', {
+          id: editingId,
+          name,
+          sshBookmarkId,
+          type: typeEl.value,
+          bindHost: document.getElementById('tun-bind').value.trim() || '127.0.0.1',
+          localPort: parseInt(document.getElementById('tun-lport').value, 10) || 8080,
+          remoteHost: document.getElementById('tun-rhost').value.trim() || '127.0.0.1',
+          remotePort: parseInt(document.getElementById('tun-rport').value, 10) || 80,
+          autoStartWithBookmark: !!document.getElementById('tun-autostart').checked,
+          profileId: app.getActiveProfileId ? app.getActiveProfileId() : 'default'
+        });
+        app.applyState(res);
+        editorEl.style.display = 'none';
+        renderTunnels();
+        app.toast(`Туннель «${name}» сохранён`, 'success');
+      } catch (e) { app.toast(e.message, 'error'); }
+    };
+
+    window.__refreshOpenTunnelsModal = () => {
+      if (document.getElementById('tun-list')) renderTunnels();
+    };
+    const cleanupClose = () => {
+      window.__refreshOpenTunnelsModal = null;
+      closeModal();
+    };
+    document.getElementById('m-close').onclick = cleanupClose;
+    document.getElementById('m-cancel').onclick = cleanupClose;
+    renderTunnels();
+  }
+
   return {
     openNewConnectionModal,
     openBookmarkModal,
@@ -4318,6 +4883,9 @@ window.AuraModals = (() => {
     openThemeBuilderModal,
     openProfilesModal,
     openLogSearchModal,
+    openTunnelsModal,
+    showModal,
+    showSubModal,
     closeModal,
     closeSubModal
   };
