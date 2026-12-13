@@ -410,7 +410,7 @@
       cursorStyle: state.settings.cursorStyle || 'bar',
       cursorBlink: !!state.settings.cursorBlink,
       scrollback: state.settings.scrollback || 10000,
-      theme: { ...currentTheme.term },
+      theme: resolveTerminalTheme(currentTheme),
       allowProposedApi: true,
       windowsMode: false, // CRITICAL: keeps true xterm.js dynamic line reflow on shrink/expand!
       convertEol: false,
@@ -4013,9 +4013,7 @@
       const res = await rpc('init');
       applyState(res);
       // Signal WPF host immediately so the native startup splash reveals the ready UI without waiting for shell spawn
-      if (hasBridge) {
-        try { window.chrome.webview.postMessage({ action: 'windowAction', payload: { command: 'uiReady' } }); } catch {}
-      }
+      fire('windowAction', { command: 'uiReady' });
       if (!res.locked && state.tabs.length === 0) {
         const initReq = (res.initialConnect && res.initialConnect.protocol)
           ? res.initialConnect
@@ -4025,9 +4023,7 @@
         setTimeout(fitAllVisible, 60);
       }
     } catch (e) {
-      if (hasBridge) {
-        try { window.chrome.webview.postMessage({ action: 'windowAction', payload: { command: 'uiReady' } }); } catch {}
-      }
+      fire('windowAction', { command: 'uiReady' });
       toast('Запуск в автономном режиме предпросмотра', 'warning');
     }
   }
