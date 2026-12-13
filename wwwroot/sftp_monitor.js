@@ -387,11 +387,16 @@ window.AuraSftpMonitor = (() => {
     const isConnectedSsh = entry && entry.protocol === 'Ssh' && entry.status === 'connected';
 
     if (!isConnectedSsh) {
-      dock.style.display = 'none';
+      if (dock.style.display !== 'none') {
+        dock.style.display = 'none';
+        setTimeout(() => fitAllVisible && fitAllVisible(), 40);
+      }
       return;
     }
 
+    const wasHidden = dock.style.display === 'none';
     dock.style.display = '';
+    if (wasHidden) setTimeout(() => fitAllVisible && fitAllVisible(), 40);
     updateMonitorPowerUI();
 
     if (app.state.settings.enableServerMonitoring === false) {

@@ -27,11 +27,19 @@ public class SessionManager : IDisposable
         _ = Task.Run(CleanupOldLogs);
     }
 
+    public string GetLogsDirectory()
+    {
+        var custom = (_storage.Data.Settings.CustomLogsDirectory ?? string.Empty).Trim();
+        if (!string.IsNullOrEmpty(custom))
+            return custom;
+        return Path.Combine(_storage.DataDirectory, "logs");
+    }
+
     public void CleanupOldLogs()
     {
         try
         {
-            var logsDir = Path.Combine(_storage.DataDirectory, "logs");
+            var logsDir = GetLogsDirectory();
             if (!Directory.Exists(logsDir)) return;
 
             var files = new DirectoryInfo(logsDir)
@@ -61,7 +69,7 @@ public class SessionManager : IDisposable
     {
         try
         {
-            var logsDir = Path.Combine(_storage.DataDirectory, "logs");
+            var logsDir = GetLogsDirectory();
             if (!Directory.Exists(logsDir)) return (0, 0);
             var files = new DirectoryInfo(logsDir).GetFiles("*.log");
             return (files.Length, files.Sum(f => f.Length));
@@ -77,7 +85,7 @@ public class SessionManager : IDisposable
         int deleted = 0;
         try
         {
-            var logsDir = Path.Combine(_storage.DataDirectory, "logs");
+            var logsDir = GetLogsDirectory();
             if (!Directory.Exists(logsDir)) return 0;
             foreach (var f in new DirectoryInfo(logsDir).GetFiles("*.log"))
             {
@@ -86,6 +94,171 @@ public class SessionManager : IDisposable
         }
         catch { }
         return deleted;
+    }
+
+    public bool DeleteSingleLog(string fileName)
+    {
+        var safeName = Path.GetFileName(fileName ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(safeName) || !safeName.EndsWith(".log", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Некорректное имя файла лога.");
+        var fullPath = Path.Combine(GetLogsDirectory(), safeName);
+        if (!File.Exists(fullPath)) return false;
+        File.Delete(fullPath);
+        return true;
+    }
+
+    public object SearchSessionLogs(string query, bool useRegex, string? fileFilter, int maxMatches = 200)
+    {
+        var logsDir = GetLogsDirectory();
+        if (!Directory.Exists(logsDir))
+            return new { files = Array.Empty<object>(), matches = Array.Empty<object>(), totalFiles = 0, truncated = false };
+
+        var allFiles = new DirectoryInfo(logsDir)
+            .GetFiles("*.log")
+            .OrderByDescending(f => f.LastWriteTimeUtc)
+            .ToList();
+
+        var fileList = allFiles
+            .Where(f => string.IsNullOrWhiteSpace(fileFilter) || f.Name.Contains(fileFilter, StringComparison.OrdinalIgnoreCase))
+            .Take(100)
+            .Select(f => new
+            {
+                fileName = f.Name,
+                sizeBytes = f.Length,
+                modifiedUtc = f.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm:ss")
+            })
+            .ToList();
+
+        query = (query ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(query))
+        {
+            return new { files = fileList, matches = Array.Empty<object>(), totalFiles = allFiles.Count, truncated = false };
+        }
+
+        Regex? rx = null;
+        if (useRegex)
+        {
+            rx = new Regex(query, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+        }
+
+        var matches = new List<object>();
+        int matchedFileCount = 0;
+        bool truncated = false;
+        int cap = Math.Clamp(maxMatches, 20, 500);
+
+        foreach (var file in allFiles)
+        {
+            if (!string.IsNullOrWhiteSpace(fileFilter) && !file.Name.Contains(fileFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            bool fileHadMatch = false;
+            try
+            {
+                using var fs = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+                int lineNo = 0;
+                string? rawLine;
+                while ((rawLine = sr.ReadLine()) != null)
+                {
+                    lineNo++;
+                    var clean = AnsiRegex.Replace(rawLine, string.Empty);
+                    bool isMatch = rx != null
+                        ? rx.IsMatch(clean)
+                        : clean.Contains(query, StringComparison.OrdinalIgnoreCase);
+
+                    if (isMatch)
+                    {
+                        if (!fileHadMatch)
+                        {
+                            fileHadMatch = true;
+                            matchedFileCount++;
+                        }
+                        string snippet = clean.Length > 320 ? clean[..320] + "…" : clean;
+                        matches.Add(new
+                        {
+                            fileName = file.Name,
+                            lineNumber = lineNo,
+                            line = snippet,
+                            modifiedUtc = file.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm:ss")
+                        });
+                        if (matches.Count >= cap)
+                        {
+                            truncated = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { /* skip unreadable file */ }
+
+            if (truncated) break;
+        }
+
+        return new
+        {
+            files = fileList,
+            matches,
+            totalFiles = allFiles.Count,
+            matchedFileCount,
+            truncated
+        };
+    }
+
+    public object ReadSessionLog(string fileName, int aroundLine = 0, int maxLines = 220)
+    {
+        var safeName = Path.GetFileName(fileName ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(safeName) || !safeName.EndsWith(".log", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Некорректное имя файла лога.");
+
+        var fullPath = Path.Combine(GetLogsDirectory(), safeName);
+        if (!File.Exists(fullPath))
+            throw new FileNotFoundException("Файл лога не найден.");
+
+        var lines = new List<string>();
+        using (var fs = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var sr = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+        {
+            string? line;
+            while ((line = sr.ReadLine()) != null)
+            {
+                lines.Add(AnsiRegex.Replace(line, string.Empty));
+            }
+        }
+
+        int totalLines = lines.Count;
+        int window = Math.Clamp(maxLines, 40, 600);
+        int startIdx;
+        if (aroundLine > 0)
+        {
+            startIdx = Math.Max(0, aroundLine - 1 - window / 2);
+        }
+        else
+        {
+            startIdx = Math.Max(0, totalLines - window);
+        }
+        int endIdx = Math.Min(totalLines, startIdx + window);
+        if (endIdx - startIdx < window && startIdx > 0)
+        {
+            startIdx = Math.Max(0, endIdx - window);
+        }
+
+        var slice = new List<object>(endIdx - startIdx);
+        for (int i = startIdx; i < endIdx; i++)
+        {
+            slice.Add(new { n = i + 1, text = lines[i] });
+        }
+
+        var fi = new FileInfo(fullPath);
+        return new
+        {
+            fileName = safeName,
+            totalLines,
+            sizeBytes = fi.Length,
+            modifiedUtc = fi.LastWriteTimeUtc.ToString("yyyy-MM-dd HH:mm:ss"),
+            startLine = startIdx + 1,
+            endLine = endIdx,
+            lines = slice
+        };
     }
 
     public ITerminalSession? GetSession(string sessionId) =>
@@ -147,7 +320,7 @@ public class SessionManager : IDisposable
             try
             {
                 CleanupOldLogs();
-                var logsDir = Path.Combine(_storage.DataDirectory, "logs");
+                var logsDir = GetLogsDirectory();
                 Directory.CreateDirectory(logsDir);
                 var safeTitle = Regex.Replace(session.DisplayTitle, @"[^a-zA-Z0-9._-]+", "_").Trim('_');
                 var fileName = $"{DateTime.Now:yyyy-MM-dd_HH-mm-ss}_{safeTitle}.log";

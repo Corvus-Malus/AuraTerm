@@ -27,25 +27,106 @@ public class MacroRunnerService
         }
     }
 
-    public async Task RunMacroAsync(string macroId, ITerminalSession session, Dictionary<string, string>? variables = null)
+    public async Task RunMacroAsync(
+        string macroId,
+        ITerminalSession session,
+        Dictionary<string, string>? variables = null,
+        bool? insertOnlyOverride = null,
+        int? repeatIntervalSecOverride = null,
+        int? repeatDurationSecOverride = null)
     {
         var macro = _storage.Data.Macros.FirstOrDefault(m => m.Id == macroId);
         if (macro == null) return;
+
+        bool insertOnly = insertOnlyOverride ?? macro.InsertOnly;
+        if (insertOnly)
+        {
+            var sb = new StringBuilder();
+            CollectSnippetText(macro, depth: 0, variables, sb);
+            var snippet = sb.ToString().TrimEnd('\r', '\n');
+            if (!string.IsNullOrEmpty(snippet) && session.IsConnected)
+            {
+                await session.SendAsync(snippet);
+            }
+            MacroProgress?.Invoke(session.SessionId, macro.Id, false, macro.Steps.Count, $"Сниппет «{macro.Name}» вставлен");
+            return;
+        }
+
+        int intervalSec = Math.Max(0, repeatIntervalSecOverride ?? macro.RepeatIntervalSec);
+        int durationSec = Math.Max(0, repeatDurationSecOverride ?? macro.RepeatDurationSec);
 
         CancelForSession(session.SessionId);
         var cts = new CancellationTokenSource();
         _runningBySession[session.SessionId] = cts;
 
-        MacroProgress?.Invoke(session.SessionId, macro.Id, true, 0, $"Запуск макроса «{macro.Name}»...");
+        MacroProgress?.Invoke(session.SessionId, macro.Id, true, 0,
+            intervalSec > 0 ? $"⏱ Запуск «{macro.Name}» (каждые {intervalSec}с)..." : $"Запуск макроса «{macro.Name}»...");
 
+        int runCount = 0;
         try
         {
-            await ExecuteStepsAsync(macro, session, depth: 0, cts.Token, variables);
-            MacroProgress?.Invoke(session.SessionId, macro.Id, false, macro.Steps.Count, $"Макрос «{macro.Name}» выполнен");
+            if (intervalSec <= 0)
+            {
+                await ExecuteStepsAsync(macro, session, depth: 0, cts.Token, variables);
+                MacroProgress?.Invoke(session.SessionId, macro.Id, false, macro.Steps.Count, $"Макрос «{macro.Name}» выполнен");
+            }
+            else
+            {
+                DateTime? deadline = durationSec > 0 ? DateTime.UtcNow.AddSeconds(durationSec) : null;
+                while (!cts.Token.IsCancellationRequested && session.IsConnected)
+                {
+                    runCount++;
+                    string prefix = $"⏱ #{runCount} · ";
+                    await ExecuteStepsAsync(macro, session, depth: 0, cts.Token, variables, prefix);
+
+                    if (deadline.HasValue && DateTime.UtcNow >= deadline.Value)
+                        break;
+
+                    var nextRunAt = DateTime.UtcNow.AddSeconds(intervalSec);
+                    while (!cts.Token.IsCancellationRequested && session.IsConnected)
+                    {
+                        var now = DateTime.UtcNow;
+                        if (deadline.HasValue && now >= deadline.Value)
+                            break;
+                        var waitLeft = nextRunAt - now;
+                        if (waitLeft <= TimeSpan.Zero)
+                            break;
+
+                        int nextSec = Math.Max(1, (int)Math.Ceiling(waitLeft.TotalSeconds));
+                        string remPart = string.Empty;
+                        if (deadline.HasValue)
+                        {
+                            var rem = deadline.Value - now;
+                            if (rem < TimeSpan.Zero) rem = TimeSpan.Zero;
+                            remPart = $" • осталось {FormatCountdown(rem)}";
+                        }
+                        MacroProgress?.Invoke(session.SessionId, macro.Id, true, 0,
+                            $"⏱ «{macro.Name}» #{runCount} • след. через {nextSec}с{remPart}");
+
+                        int delayMs = (int)Math.Min(1000, Math.Max(100, waitLeft.TotalMilliseconds));
+                        if (deadline.HasValue)
+                        {
+                            double toEndMs = (deadline.Value - now).TotalMilliseconds;
+                            if (toEndMs <= 0) break;
+                            delayMs = (int)Math.Min(delayMs, Math.Max(50, toEndMs));
+                        }
+                        await Task.Delay(delayMs, cts.Token);
+                    }
+
+                    if (deadline.HasValue && DateTime.UtcNow >= deadline.Value)
+                        break;
+                }
+
+                MacroProgress?.Invoke(session.SessionId, macro.Id, false, macro.Steps.Count,
+                    $"⏱ «{macro.Name}» завершён (циклов: {runCount})");
+            }
         }
         catch (OperationCanceledException)
         {
-            MacroProgress?.Invoke(session.SessionId, macro.Id, false, -1, $"Макрос «{macro.Name}» остановлен");
+            string cancelMsg = intervalSec > 0
+                ? $"⏱ «{macro.Name}» остановлен (циклов: {runCount})"
+                : $"Макрос «{macro.Name}» остановлен";
+            MacroProgress?.Invoke(session.SessionId, macro.Id, false, -1, cancelMsg);
         }
         catch (Exception ex)
         {
@@ -61,7 +142,40 @@ public class MacroRunnerService
         }
     }
 
-    private async Task ExecuteStepsAsync(MacroDefinition macro, ITerminalSession session, int depth, CancellationToken ct, Dictionary<string, string>? variables = null)
+    private static string FormatCountdown(TimeSpan ts)
+    {
+        int totalSec = Math.Max(0, (int)Math.Ceiling(ts.TotalSeconds));
+        int h = totalSec / 3600;
+        int m = (totalSec % 3600) / 60;
+        int s = totalSec % 60;
+        return h > 0 ? $"{h:D2}:{m:D2}:{s:D2}" : $"{m:D2}:{s:D2}";
+    }
+
+    private void CollectSnippetText(MacroDefinition macro, int depth, Dictionary<string, string>? variables, StringBuilder sb)
+    {
+        if (depth > 10) return;
+        foreach (var step in macro.Steps)
+        {
+            if (step.Type == MacroStepType.Text)
+            {
+                var resolved = ResolveExpStepText(step, variables).Replace("\r", "").Replace("\n", " ");
+                if (!string.IsNullOrEmpty(resolved))
+                {
+                    if (sb.Length > 0 && !char.IsWhiteSpace(sb[sb.Length - 1]) && !char.IsWhiteSpace(resolved[0]))
+                        sb.Append(' ');
+                    sb.Append(resolved);
+                }
+            }
+            else if (step.Type == MacroStepType.CallMacro && !string.IsNullOrEmpty(step.TargetMacroId))
+            {
+                var child = _storage.Data.Macros.FirstOrDefault(m => m.Id == step.TargetMacroId);
+                if (child != null)
+                    CollectSnippetText(child, depth + 1, variables, sb);
+            }
+        }
+    }
+
+    private async Task ExecuteStepsAsync(MacroDefinition macro, ITerminalSession session, int depth, CancellationToken ct, Dictionary<string, string>? variables = null, string? statusPrefix = null)
     {
         if (depth > 10)
             throw new InvalidOperationException("Превышена глубина вложенности макросов (возможен цикл).");
@@ -73,7 +187,7 @@ public class MacroRunnerService
                 throw new InvalidOperationException("Сессия отключена.");
 
             var step = macro.Steps[i];
-            MacroProgress?.Invoke(session.SessionId, macro.Id, true, i, FormatStepLabel(step));
+            MacroProgress?.Invoke(session.SessionId, macro.Id, true, i, (statusPrefix ?? string.Empty) + FormatStepLabel(step));
 
             switch (step.Type)
             {
@@ -101,7 +215,7 @@ public class MacroRunnerService
                     {
                         var child = _storage.Data.Macros.FirstOrDefault(m => m.Id == step.TargetMacroId);
                         if (child != null)
-                            await ExecuteStepsAsync(child, session, depth + 1, ct, variables);
+                            await ExecuteStepsAsync(child, session, depth + 1, ct, variables, statusPrefix);
                     }
                     break;
             }

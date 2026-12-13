@@ -50,6 +50,30 @@ public partial class MainWindow : Window
         }
 
         Loaded += MainWindow_Loaded;
+        SourceInitialized += (_, _) => ApplyWindowCornerPreference(_storage.Data.Settings.RoundedWindowCorners);
+    }
+
+    private bool _roundedCorners;
+
+    private void ApplyWindowCornerPreference(bool rounded)
+    {
+        _roundedCorners = rounded;
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                int pref = rounded ? DWMWCP_ROUND : DWMWCP_DONOTROUND;
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int));
+            }
+            if (RootBorder != null)
+            {
+                RootBorder.CornerRadius = (rounded && WindowState != WindowState.Maximized)
+                    ? new CornerRadius(8)
+                    : new CornerRadius(0);
+            }
+        }
+        catch { }
     }
 
     private void HandleIncomingExternalUri(string uri)
@@ -222,6 +246,12 @@ public partial class MainWindow : Window
             case "close":
                 Close();
                 break;
+            case "corners:round":
+                Dispatcher.BeginInvoke(() => ApplyWindowCornerPreference(true));
+                break;
+            case "corners:square":
+                Dispatcher.BeginInvoke(() => ApplyWindowCornerPreference(false));
+                break;
             case "drag":
                 try
                 {
@@ -236,6 +266,12 @@ public partial class MainWindow : Window
 
     private const int WM_NCLBUTTONDOWN = 0xA1;
     private const int HTCAPTION = 0x2;
+    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+    private const int DWMWCP_DONOTROUND = 1;
+    private const int DWMWCP_ROUND = 2;
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
     [DllImport("user32.dll")]
     private static extern bool ReleaseCapture();
@@ -269,6 +305,7 @@ public partial class MainWindow : Window
         {
             // Compensate for Windows invisible maximized border while giving WebView full area
             RootBorder.BorderThickness = new Thickness(0);
+            RootBorder.CornerRadius = new CornerRadius(0);
             RootBorder.Padding = new Thickness(7);
             WebView.Margin = new Thickness(0);
         }
@@ -276,6 +313,7 @@ public partial class MainWindow : Window
         {
             // 3px margin exposes the native WPF WindowChrome ResizeBorderThickness on all 4 edges + corners
             RootBorder.BorderThickness = new Thickness(1);
+            RootBorder.CornerRadius = _roundedCorners ? new CornerRadius(8) : new CornerRadius(0);
             RootBorder.Padding = new Thickness(0);
             WebView.Margin = new Thickness(3);
         }

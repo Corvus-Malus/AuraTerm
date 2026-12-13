@@ -103,6 +103,11 @@ public class BridgeService
                 "clearRecentHosts" => HandleClearRecentHosts(),
                 "getLogStats" => HandleGetLogStats(),
                 "clearSessionLogs" => HandleClearSessionLogs(),
+                "deleteSessionLog" => HandleDeleteSessionLog(payload),
+                "pickLogsDirectory" => HandlePickLogsDirectory(),
+                "openLogsFolder" => HandleOpenLogsFolder(),
+                "searchSessionLogs" => HandleSearchSessionLogs(payload),
+                "readSessionLog" => HandleReadSessionLog(payload),
                 "registerUriProtocol" => HandleRegisterUriProtocol(),
                 "unregisterUriProtocol" => HandleUnregisterUriProtocol(),
                 "openExtensionFolder" => HandleOpenExtensionFolder(),
@@ -124,6 +129,7 @@ public class BridgeService
                 "runMacro" => await HandleRunMacroAsync(payload),
                 "cancelMacro" => HandleCancelMacro(payload),
                 "openSession" => await HandleOpenSessionAsync(payload),
+                "launchExternal" => HandleLaunchExternal(payload),
                 "sendInput" => await HandleSendInputAsync(payload),
                 "resizeSession" => HandleResizeSession(payload),
                 "closeSession" => HandleCloseSession(payload),
@@ -333,6 +339,7 @@ public class BridgeService
             if (_storage.Data.RecentHosts.Count > maxRecent)
                 _storage.Data.RecentHosts.RemoveRange(maxRecent, _storage.Data.RecentHosts.Count - maxRecent);
             _storage.Save();
+            _windowAction(incoming.RoundedWindowCorners ? "corners:round" : "corners:square");
             _ = Task.Run(_sessions.CleanupOldLogs);
         }
         return BuildStatePayload();
@@ -760,14 +767,73 @@ public class BridgeService
     private object HandleGetLogStats()
     {
         var (count, bytes) = _sessions.GetLogStats();
-        return new { fileCount = count, totalBytes = bytes };
+        return new { fileCount = count, totalBytes = bytes, logsDir = _sessions.GetLogsDirectory() };
     }
 
     private object HandleClearSessionLogs()
     {
         int deleted = _sessions.ClearAllLogs();
         var (count, bytes) = _sessions.GetLogStats();
+        return new { deleted, fileCount = count, totalBytes = bytes, logsDir = _sessions.GetLogsDirectory() };
+    }
+
+    private object HandleDeleteSessionLog(JsonElement payload)
+    {
+        var fileName = payload.GetProperty("fileName").GetString() ?? "";
+        bool deleted = _sessions.DeleteSingleLog(fileName);
+        var (count, bytes) = _sessions.GetLogStats();
         return new { deleted, fileCount = count, totalBytes = bytes };
+    }
+
+    private object HandlePickLogsDirectory()
+    {
+        string? picked = null;
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive)
+                        ?? Application.Current.MainWindow;
+            var dlg = new OpenFolderDialog
+            {
+                Title = "Выберите папку для сохранения логов AuraTerm",
+                InitialDirectory = Directory.Exists(_sessions.GetLogsDirectory())
+                    ? _sessions.GetLogsDirectory()
+                    : _storage.DataDirectory
+            };
+            bool? ok = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            if (ok == true)
+                picked = dlg.FolderName;
+        });
+        return new { cancelled = string.IsNullOrWhiteSpace(picked), path = picked ?? "" };
+    }
+
+    private object HandleOpenLogsFolder()
+    {
+        var dir = _sessions.GetLogsDirectory();
+        Directory.CreateDirectory(dir);
+        Process.Start(new ProcessStartInfo
+        {
+            FileName = "explorer.exe",
+            Arguments = $"\"{dir}\"",
+            UseShellExecute = true
+        });
+        return new { ok = true, path = dir };
+    }
+
+    private object HandleSearchSessionLogs(JsonElement payload)
+    {
+        var query = payload.TryGetProperty("query", out var qEl) ? (qEl.GetString() ?? "") : "";
+        bool useRegex = payload.TryGetProperty("useRegex", out var rEl) && rEl.GetBoolean();
+        var fileFilter = payload.TryGetProperty("fileFilter", out var fEl) ? fEl.GetString() : null;
+        int maxMatches = payload.TryGetProperty("maxMatches", out var mEl) && mEl.TryGetInt32(out int m) ? m : 200;
+        return _sessions.SearchSessionLogs(query, useRegex, fileFilter, maxMatches);
+    }
+
+    private object HandleReadSessionLog(JsonElement payload)
+    {
+        var fileName = payload.GetProperty("fileName").GetString() ?? "";
+        int aroundLine = payload.TryGetProperty("aroundLine", out var aEl) && aEl.TryGetInt32(out int a) ? a : 0;
+        int maxLines = payload.TryGetProperty("maxLines", out var mEl) && mEl.TryGetInt32(out int m) ? m : 220;
+        return _sessions.ReadSessionLog(fileName, aroundLine, maxLines);
     }
 
     private object HandleSaveBookmark(JsonElement payload)
@@ -1163,12 +1229,30 @@ public class BridgeService
         }
         #endregion
 
+        bool? insertOnly = null;
+        if (payload.TryGetProperty("insertOnly", out var ioEl) && (ioEl.ValueKind == JsonValueKind.True || ioEl.ValueKind == JsonValueKind.False))
+        {
+            insertOnly = ioEl.GetBoolean();
+        }
+
+        int? repeatIntervalSec = null;
+        if (payload.TryGetProperty("repeatIntervalSec", out var riEl) && riEl.TryGetInt32(out int riVal))
+        {
+            repeatIntervalSec = Math.Max(0, riVal);
+        }
+
+        int? repeatDurationSec = null;
+        if (payload.TryGetProperty("repeatDurationSec", out var rdEl) && rdEl.TryGetInt32(out int rdVal))
+        {
+            repeatDurationSec = Math.Max(0, rdVal);
+        }
+
         foreach (var sid in sessionIds)
         {
             var session = _sessions.GetSession(sid);
             if (session != null)
             {
-                _ = Task.Run(() => _macroRunner.RunMacroAsync(macroId, session, variables));
+                _ = Task.Run(() => _macroRunner.RunMacroAsync(macroId, session, variables, insertOnly, repeatIntervalSec, repeatDurationSec));
             }
         }
 
@@ -1180,6 +1264,84 @@ public class BridgeService
         var sid = payload.GetProperty("sessionId").GetString() ?? "";
         _macroRunner.CancelForSession(sid);
         return new { cancelled = true };
+    }
+
+    private object HandleLaunchExternal(JsonElement payload)
+    {
+        var req = JsonSerializer.Deserialize<ConnectRequest>(payload.GetRawText(), JsonOptions)
+            ?? new ConnectRequest();
+
+        string host = (req.Host ?? string.Empty).Trim();
+        int port = req.Port;
+        string username = (req.Username ?? string.Empty).Trim();
+
+        if (!string.IsNullOrEmpty(req.BookmarkId))
+        {
+            var bm = _storage.Data.Bookmarks.FirstOrDefault(b => b.Id == req.BookmarkId);
+            if (bm != null)
+            {
+                req.Protocol = bm.Protocol;
+                if (string.IsNullOrEmpty(host)) host = (bm.Host ?? string.Empty).Trim();
+                if (port <= 0) port = bm.Port;
+                if (string.IsNullOrEmpty(username)) username = (bm.Username ?? string.Empty).Trim();
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(host))
+            throw new ArgumentException("Укажите IP-адрес или хост.");
+
+        if (req.Protocol == ProtocolType.Rdp)
+        {
+            int effectivePort = port > 0 ? port : 3389;
+            string addr = effectivePort == 3389 ? host : $"{host}:{effectivePort}";
+
+            if (!string.IsNullOrWhiteSpace(username))
+            {
+                string tmpRdp = Path.Combine(Path.GetTempPath(), $"AuraTerm_{Guid.NewGuid():N}.rdp");
+                var sb = new StringBuilder();
+                sb.AppendLine($"full address:s:{addr}");
+                sb.AppendLine($"username:s:{username}");
+                sb.AppendLine("prompt for credentials:i:1");
+                File.WriteAllText(tmpRdp, sb.ToString(), Encoding.Unicode);
+                Process.Start(new ProcessStartInfo("mstsc.exe", $"\"{tmpRdp}\"") { UseShellExecute = true });
+            }
+            else
+            {
+                Process.Start(new ProcessStartInfo("mstsc.exe", $"/v:{addr}") { UseShellExecute = true });
+            }
+
+            _storage.RecordRecentHost(host, effectivePort, ProtocolType.Rdp);
+            return new { launched = true, protocol = "Rdp", target = addr, recentHosts = _storage.Data.RecentHosts };
+        }
+
+        if (req.Protocol == ProtocolType.Web)
+        {
+            string url;
+            if (host.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                host.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                url = host;
+            }
+            else
+            {
+                string scheme = port == 80 ? "http" : "https";
+                bool omitPort = port <= 0 || (scheme == "http" && port == 80) || (scheme == "https" && port == 443);
+                url = omitPort ? $"{scheme}://{host}" : $"{scheme}://{host}:{port}";
+            }
+
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                throw new ArgumentException("Некорректный HTTP/HTTPS адрес.");
+            }
+
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+            int effectivePort = port > 0 ? port : (uri.Port > 0 ? uri.Port : (uri.Scheme == "https" ? 443 : 80));
+            _storage.RecordRecentHost(uri.Host, effectivePort, ProtocolType.Web);
+            return new { launched = true, protocol = "Web", target = uri.AbsoluteUri, recentHosts = _storage.Data.RecentHosts };
+        }
+
+        throw new InvalidOperationException($"Неподдерживаемый внешний протокол: {req.Protocol}");
     }
 
     private async Task<object> HandleOpenSessionAsync(JsonElement payload)

@@ -55,6 +55,8 @@ window.AuraModals = (() => {
             <select id="nc-proto">
               <option value="Telnet" ${proto === 'Telnet' ? 'selected' : ''}>Telnet (порт 23)</option>
               <option value="Ssh" ${proto === 'Ssh' ? 'selected' : ''}>SSH (порт 22)</option>
+              <option value="Rdp" ${proto === 'Rdp' ? 'selected' : ''}>RDP — Удалённый рабочий стол (порт 3389)</option>
+              <option value="Web" ${proto === 'Web' ? 'selected' : ''}>Web — HTTP/HTTPS веб-админка</option>
               <option value="Local" ${proto === 'Local' ? 'selected' : ''}>Локальный Shell (PowerShell / CMD)</option>
               <option value="Serial" ${proto === 'Serial' ? 'selected' : ''}>Serial / COM-порт</option>
               <option value="RawTcp" ${proto === 'RawTcp' ? 'selected' : ''}>Raw TCP</option>
@@ -141,21 +143,21 @@ window.AuraModals = (() => {
 
     function updateFields() {
       const p = protoEl.value;
-      const isNet = p === 'Ssh' || p === 'Telnet' || p === 'RawTcp';
+      const isNet = p === 'Ssh' || p === 'Telnet' || p === 'RawTcp' || p === 'Rdp' || p === 'Web';
       const isAuth = p === 'Ssh' || p === 'Telnet';
       document.getElementById('nc-host-wrap').style.display = isNet ? '' : 'none';
       document.getElementById('nc-port-wrap').style.display = isNet ? '' : 'none';
       document.getElementById('nc-shell-wrap').style.display = p === 'Local' ? '' : 'none';
       document.getElementById('nc-com-wrap').style.display = p === 'Serial' ? '' : 'none';
       document.getElementById('nc-baud-wrap').style.display = p === 'Serial' ? '' : 'none';
-      document.getElementById('nc-user-wrap').style.display = isAuth ? '' : 'none';
+      document.getElementById('nc-user-wrap').style.display = (isAuth || p === 'Rdp') ? '' : 'none';
       document.getElementById('nc-pass-wrap').style.display = isAuth ? '' : 'none';
       document.getElementById('nc-key-wrap').style.display = p === 'Ssh' ? '' : 'none';
       document.getElementById('nc-save-bm-row').style.display = p === 'Local' ? 'none' : '';
 
-      if (p === 'Ssh' && (!portEl.value || portEl.value === '23' || portEl.value === '80')) portEl.value = 22;
-      if (p === 'Telnet' && (!portEl.value || portEl.value === '22' || portEl.value === '80')) portEl.value = 23;
-      if (p === 'RawTcp' && (!portEl.value || portEl.value === '22' || portEl.value === '23')) portEl.value = 80;
+      const defPorts = { Ssh: 22, Telnet: 23, RawTcp: 80, Rdp: 3389, Web: 443 };
+      const knownDefs = ['', '22', '23', '80', '443', '3389'];
+      if (defPorts[p] && knownDefs.includes(String(portEl.value))) portEl.value = defPorts[p];
 
       checkPreview();
     }
@@ -289,6 +291,8 @@ window.AuraModals = (() => {
             <select id="bm-proto">
               <option value="Telnet" ${bm.protocol === 'Telnet' ? 'selected' : ''}>Telnet</option>
               <option value="Ssh" ${bm.protocol === 'Ssh' ? 'selected' : ''}>SSH</option>
+              <option value="Rdp" ${bm.protocol === 'Rdp' ? 'selected' : ''}>RDP (Удалённый рабочий стол)</option>
+              <option value="Web" ${bm.protocol === 'Web' ? 'selected' : ''}>Web (HTTP/HTTPS)</option>
               <option value="RawTcp" ${bm.protocol === 'RawTcp' ? 'selected' : ''}>Raw TCP</option>
               <option value="Serial" ${bm.protocol === 'Serial' ? 'selected' : ''}>Serial / COM</option>
             </select>
@@ -745,6 +749,9 @@ window.AuraModals = (() => {
           color: '',
           hotkey: '',
           description: '',
+          clickMode: '',
+          repeatIntervalSec: 0,
+          repeatDurationSec: 0,
           steps: initialSteps ? JSON.parse(JSON.stringify(initialSteps)) : []
         };
 
@@ -820,17 +827,45 @@ window.AuraModals = (() => {
           </div>
         </div>
 
-        <div class="form-grid" style="align-items:center;">
+        <div class="form-grid" style="align-items:end;">
           <div class="form-field">
-            <label>Горячая клавиша для запуска макроса:</label>
+            <label>Горячая клавиша:</label>
             <select id="mac-hotkey">
               ${hotkeys.map(h => `<option value="${h}" ${macro.hotkey === h ? 'selected' : ''}>${h || '<нет>'}</option>`).join('')}
             </select>
           </div>
-          <div style="font-size:11.5px;color:var(--text-muted);padding-top:16px;">
-            или используйте <b>Ctrl+Space</b> / <b>Ctrl+K</b> для быстрого запуска
+          <div class="form-field">
+            <label>Запуск кликом (индивидуально):</label>
+            <select id="mac-click-mode">
+              <option value="" ${!macro.clickMode ? 'selected' : ''}>Глобально (как в настройках)</option>
+              <option value="single" ${macro.clickMode === 'single' ? 'selected' : ''}>Одинарный клик</option>
+              <option value="double" ${macro.clickMode === 'double' ? 'selected' : ''}>Двойной клик</option>
+            </select>
           </div>
-          <div class="form-field full">
+          <div class="form-field full" style="display:flex;flex-direction:column;gap:8px;">
+            <div class="macro-repeat-box" id="mac-repeat-box" style="padding:8px 10px;border-radius:9px;background:var(--surface2);border:1px solid var(--border);display:flex;flex-direction:column;gap:7px;opacity:${macro.insertOnly ? '0.45' : '1'};">
+              <label class="checkbox-row" style="margin:0;">
+                <input type="checkbox" id="mac-repeat-enabled" ${(macro.repeatIntervalSec || 0) > 0 && !macro.insertOnly ? 'checked' : ''} ${macro.insertOnly ? 'disabled' : ''} />
+                <span><b>⏱ Повторять автоматически по таймеру</b> — циклический запуск при обычном клике на макрос</span>
+              </label>
+              <div id="mac-repeat-fields" style="display:${(macro.repeatIntervalSec || 0) > 0 && !macro.insertOnly ? 'flex' : 'none'};flex-wrap:wrap;align-items:center;gap:7px;padding-left:22px;font-size:12px;">
+                <span style="color:var(--text-muted);">Каждые</span>
+                <input id="mac-repeat-interval" type="number" min="1" max="86400" class="input mono" style="width:70px;height:27px;" value="${(macro.repeatIntervalSec || 0) > 0 ? macro.repeatIntervalSec : 10}" />
+                <span style="color:var(--text-muted);">сек • длительность</span>
+                <input id="mac-repeat-duration" type="number" min="0" max="1440" step="0.5" class="input mono" style="width:70px;height:27px;" value="${(macro.repeatDurationSec || 0) > 0 ? Math.round((macro.repeatDurationSec / 60) * 100) / 100 : 3}" />
+                <span style="color:var(--text-muted);">мин (0 = до Стоп)</span>
+                <div style="display:flex;gap:4px;margin-left:auto;">
+                  <button type="button" class="btn mac-rep-preset" data-int="5" data-min="1" style="height:23px;padding:0 7px;font-size:11px;">5с / 1м</button>
+                  <button type="button" class="btn mac-rep-preset" data-int="10" data-min="3" style="height:23px;padding:0 7px;font-size:11px;">10с / 3м</button>
+                  <button type="button" class="btn mac-rep-preset" data-int="30" data-min="10" style="height:23px;padding:0 7px;font-size:11px;">30с / 10м</button>
+                  <button type="button" class="btn mac-rep-preset" data-int="60" data-min="0" style="height:23px;padding:0 7px;font-size:11px;">60с / ∞</button>
+                </div>
+              </div>
+            </div>
+            <label class="checkbox-row" style="padding:8px 10px;border-radius:9px;background:rgba(79,140,255,0.08);border:1px solid rgba(79,140,255,0.28);">
+              <input type="checkbox" id="mac-insert-only" ${macro.insertOnly ? 'checked' : ''} />
+              <span><b>📝 Режим сниппета (только вставить без Enter)</b> — вставляет текст команды в терминал без автоматического запуска, чтобы вы могли проверить или дописать параметры</span>
+            </label>
             <label class="checkbox-row" style="padding:8px 10px;border-radius:9px;background:rgba(232,185,73,0.08);border:1px solid rgba(232,185,73,0.28);">
               <input type="checkbox" id="mac-require-confirm" ${macro.requireConfirmation ? 'checked' : ''} />
               <span><b>⚠ Опасный макрос</b> — запрашивать подтверждение перед запуском (для <code>reboot</code>, <code>template-apply</code>, <code>write</code>)</span>
@@ -1101,6 +1136,30 @@ window.AuraModals = (() => {
       }
     };
 
+    const repChk = document.getElementById('mac-repeat-enabled');
+    const repFields = document.getElementById('mac-repeat-fields');
+    const repBox = document.getElementById('mac-repeat-box');
+    const snipChk = document.getElementById('mac-insert-only');
+    const syncRepeatUi = () => {
+      const isSnip = !!snipChk?.checked;
+      if (repChk) {
+        repChk.disabled = isSnip;
+        if (isSnip) repChk.checked = false;
+      }
+      if (repBox) repBox.style.opacity = isSnip ? '0.45' : '1';
+      if (repFields) repFields.style.display = (!isSnip && repChk?.checked) ? 'flex' : 'none';
+    };
+    if (repChk) repChk.onchange = syncRepeatUi;
+    if (snipChk) snipChk.onchange = syncRepeatUi;
+    document.querySelectorAll('.mac-rep-preset').forEach(btn => {
+      btn.onclick = () => {
+        const iEl = document.getElementById('mac-repeat-interval');
+        const dEl = document.getElementById('mac-repeat-duration');
+        if (iEl) iEl.value = btn.dataset.int || '10';
+        if (dEl) dEl.value = btn.dataset.min ?? '3';
+      };
+    });
+
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
     document.getElementById('mac-save').onclick = async () => {
@@ -1111,7 +1170,18 @@ window.AuraModals = (() => {
       macro.color = selectedColor || '';
       macro.description = document.getElementById('mac-desc').value.trim();
       macro.hotkey = document.getElementById('mac-hotkey').value;
+      macro.clickMode = document.getElementById('mac-click-mode')?.value || '';
+      macro.insertOnly = !!document.getElementById('mac-insert-only')?.checked;
       macro.requireConfirmation = !!document.getElementById('mac-require-confirm')?.checked;
+      if (!macro.insertOnly && repChk?.checked) {
+        const intSec = Math.max(1, parseInt(document.getElementById('mac-repeat-interval')?.value, 10) || 10);
+        const durMin = Math.max(0, parseFloat(document.getElementById('mac-repeat-duration')?.value) || 0);
+        macro.repeatIntervalSec = intSec;
+        macro.repeatDurationSec = Math.round(durMin * 60);
+      } else {
+        macro.repeatIntervalSec = 0;
+        macro.repeatDurationSec = 0;
+      }
       if (!macro.profileId) {
         macro.profileId = app.getActiveProfileId ? app.getActiveProfileId() : 'default';
       }
@@ -1125,6 +1195,97 @@ window.AuraModals = (() => {
         app.toast(e.message, 'error');
       }
     };
+  }
+
+  function openMacroTimerModal(app, macro, onStart) {
+    let savedLast = { intSec: 10, durMin: 3 };
+    try {
+      const raw = JSON.parse(localStorage.getItem('auraterm_last_macro_timer') || 'null');
+      if (raw && raw.intSec > 0) savedLast = raw;
+    } catch {}
+
+    const initInt = (macro.repeatIntervalSec || 0) > 0 ? macro.repeatIntervalSec : savedLast.intSec;
+    const initMin = (macro.repeatIntervalSec || 0) > 0
+      ? Math.round(((macro.repeatDurationSec || 0) / 60) * 100) / 100
+      : savedLast.durMin;
+
+    showModal(`
+      <div class="modal-header">
+        <div class="modal-title">⏱ Запуск по таймеру: ${esc(macro.name)}</div>
+        <button class="mini-btn" id="m-close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid" style="align-items:end;">
+          <div class="form-field">
+            <label>Интервал (сек)</label>
+            <input id="mt-interval" type="number" min="1" max="86400" class="input mono" value="${initInt}" />
+          </div>
+          <div class="form-field">
+            <label>Длительность (мин, 0 = ∞)</label>
+            <input id="mt-duration" type="number" min="0" max="1440" step="0.5" class="input mono" value="${initMin}" />
+          </div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn mt-preset" data-int="5" data-min="1" style="height:26px;padding:0 9px;font-size:11.5px;">5с / 1 мин</button>
+          <button type="button" class="btn mt-preset" data-int="10" data-min="3" style="height:26px;padding:0 9px;font-size:11.5px;">10с / 3 мин</button>
+          <button type="button" class="btn mt-preset" data-int="30" data-min="10" style="height:26px;padding:0 9px;font-size:11.5px;">30с / 10 мин</button>
+          <button type="button" class="btn mt-preset" data-int="60" data-min="0" style="height:26px;padding:0 9px;font-size:11.5px;">60с / Бесконечно</button>
+        </div>
+        <div id="mt-summary" style="font-size:12px;color:var(--text-muted);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:9px 11px;line-height:1.45;"></div>
+        <label class="checkbox-row" style="margin-top:2px;">
+          <input type="checkbox" id="mt-save-default" />
+          <span>Запомнить это расписание внутри макроса (для последующих запусков)</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="m-cancel">Отмена</button>
+        <button class="btn btn-primary" id="mt-start">▶ Запустить по таймеру</button>
+      </div>
+    `);
+
+    const intEl = document.getElementById('mt-interval');
+    const durEl = document.getElementById('mt-duration');
+    const sumEl = document.getElementById('mt-summary');
+
+    const updateSummary = () => {
+      const iv = Math.max(1, parseInt(intEl.value, 10) || 1);
+      const dm = Math.max(0, parseFloat(durEl.value) || 0);
+      const durSec = Math.round(dm * 60);
+      if (durSec <= 0) {
+        sumEl.innerHTML = `Макрос запустится сразу и будет повторяться <b>каждые ${iv} сек</b> до нажатия <b>«Стоп»</b> в нижней панели.`;
+      } else {
+        const approx = Math.max(1, Math.floor(durSec / iv) + 1);
+        sumEl.innerHTML = `Макрос запустится сразу и будет повторяться <b>каждые ${iv} сек</b> в течение <b>${dm} мин</b> (≈ <b>${approx}</b> запусков). Остановить можно в любой момент кнопкой <b>«Стоп»</b> внизу.`;
+      }
+    };
+
+    intEl.oninput = updateSummary;
+    durEl.oninput = updateSummary;
+    document.querySelectorAll('.mt-preset').forEach(btn => {
+      btn.onclick = () => {
+        intEl.value = btn.dataset.int || '10';
+        durEl.value = btn.dataset.min ?? '3';
+        updateSummary();
+      };
+    });
+    updateSummary();
+
+    const submit = () => {
+      const iv = Math.max(1, parseInt(intEl.value, 10) || 10);
+      const dm = Math.max(0, parseFloat(durEl.value) || 0);
+      const durSec = Math.round(dm * 60);
+      const saveDef = !!document.getElementById('mt-save-default')?.checked;
+      try { localStorage.setItem('auraterm_last_macro_timer', JSON.stringify({ intSec: iv, durMin: dm })); } catch {}
+      closeModal();
+      if (onStart) onStart(iv, durSec, saveDef);
+    };
+
+    document.getElementById('m-close').onclick = closeModal;
+    document.getElementById('m-cancel').onclick = closeModal;
+    document.getElementById('mt-start').onclick = submit;
+    intEl.onkeydown = e => { if (e.key === 'Enter') submit(); };
+    durEl.onkeydown = e => { if (e.key === 'Enter') submit(); };
+    setTimeout(() => { intEl.focus(); intEl.select(); }, 30);
   }
 
   // ==================== 5. MASTER PASSWORD MODAL ====================
@@ -1511,7 +1672,12 @@ window.AuraModals = (() => {
       .map(w => w.trim())
       .filter(Boolean)
       .map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    return words.length ? `\\b(${words.join('|')})\\b` : '';
+    if (!words.length) return '';
+    const joined = words.join('|');
+    const hasNonAscii = /[^\x00-\x7F]/.test(joined);
+    return hasNonAscii
+      ? `(?<![A-Za-zА-Яа-яЁё0-9_])(${joined})(?![A-Za-zА-Яа-яЁё0-9_])`
+      : `\\b(${joined})\\b`;
   }
 
   // ==================== 10. SYNTAX HIGHLIGHT RULES MODAL ====================
@@ -1530,18 +1696,21 @@ window.AuraModals = (() => {
         <div class="modal-title">🎨 Правила подсветки вывода терминала</div>
         <button class="mini-btn" id="m-close">✕</button>
       </div>
-      <div class="modal-body">
-        <div style="font-size:12px;color:var(--text-muted);line-height:1.45;">
+      <div class="modal-body" style="overflow:hidden;">
+        <div style="font-size:12px;color:var(--text-muted);line-height:1.45;flex-shrink:0;">
           Выбирайте готовые шаблоны или просто вписывайте <b>слова через запятую</b> — регулярные выражения учить не нужно. Внутри <code>vim / nano / htop</code> подсветка отключается автоматически.
         </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;" id="hl-presets">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;" id="hl-presets">
           ${presets.map((p, i) => `<button type="button" class="btn hl-preset-btn" data-p="${i}" style="height:28px;">${esc(p.label)}</button>`).join('')}
         </div>
-        <div style="background:var(--term-bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:var(--font-mono);font-size:12px;">
-          <div style="font-size:10.5px;color:var(--text-muted);font-family:var(--font-ui);margin-bottom:4px;">Предпросмотр подсветки:</div>
+        <div style="background:var(--term-bg);border:1px solid var(--border);border-radius:8px;padding:8px 10px;font-family:var(--font-mono);font-size:12px;flex-shrink:0;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--text-muted);font-family:var(--font-ui);margin-bottom:4px;">
+            <span>Предпросмотр подсветки:</span>
+            <button type="button" id="hl-preview-toggle" style="display:none;background:var(--surface2);color:var(--accent);border:1px solid var(--border);border-radius:6px;padding:1px 8px;font-size:10.5px;font-weight:600;cursor:pointer;"></button>
+          </div>
           <div id="hl-preview"></div>
         </div>
-        <div id="hl-rules-list" style="display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;"></div>
+        <div id="hl-rules-list" style="display:flex;flex-direction:column;gap:8px;flex:1;min-height:220px;max-height:380px;overflow-y:auto;padding:2px 4px 2px 0;"></div>
       </div>
       <div class="modal-footer">
         <button class="btn" id="m-cancel">Отмена</button>
@@ -1551,19 +1720,69 @@ window.AuraModals = (() => {
 
     const listEl = document.getElementById('hl-rules-list');
     const previewEl = document.getElementById('hl-preview');
+    const previewToggleBtn = document.getElementById('hl-preview-toggle');
+    let previewExpanded = false;
+    const COMPACT_PREVIEW_LIMIT = 8;
+
+    if (previewToggleBtn) {
+      previewToggleBtn.onclick = () => {
+        previewExpanded = !previewExpanded;
+        renderPreview();
+      };
+    }
 
     function isSimpleWordRule(r) {
       if (r._simple !== undefined) return r._simple;
-      return /^\\b\([a-zA-Zа-яА-Я0-9_| -]+\)\\b$/.test(r.pattern || '');
+      const p = r.pattern || '';
+      return /^\\b\([a-zA-Zа-яА-ЯёЁ0-9_| -]+\)\\b$/.test(p)
+        || /^\(\?<!\[A-Za-zА-Яа-яЁё0-9_\]\)\([^)]+\)\(\?!\[A-Za-zА-Яа-яЁё0-9_\]\)$/.test(p);
     }
 
     function extractSimpleWords(pat) {
-      const m = (pat || '').match(/^\\b\(([^)]+)\)\\b$/);
-      return m ? m[1].replace(/\|/g, ', ') : (pat || '');
+      const p = pat || '';
+      const m1 = p.match(/^\\b\(([^)]+)\)\\b$/);
+      if (m1) return m1[1].replace(/\|/g, ', ');
+      const m2 = p.match(/^\(\?<!\[A-Za-zА-Яа-яЁё0-9_\]\)\(([^)]+)\)\(\?!\[A-Za-zА-Яа-яЁё0-9_\]\)$/);
+      if (m2) return m2[1].replace(/\|/g, ', ');
+      return p;
     }
 
     function renderPreview() {
-      const sample = 'eth0 UP 192.168.1.1/24 MAC aa:bb:cc:11:22:33 status OK | warning high load | ERROR timeout';
+      const baseSample = 'eth0 UP 192.168.1.1/24 MAC aa:bb:cc:11:22:33 status OK | warning high load | ERROR timeout';
+      const baseLow = baseSample.toLowerCase();
+      const extraWords = [];
+      const seenExtra = new Set();
+      for (const r of rules) {
+        if (!r.enabled || !r.pattern || !isSimpleWordRule(r)) continue;
+        const words = extractSimpleWords(r.pattern).split(/[,;]+/).map(w => w.trim()).filter(Boolean);
+        for (const w of words) {
+          const wl = w.toLowerCase();
+          if (!baseLow.includes(wl) && !seenExtra.has(wl)) {
+            seenExtra.add(wl);
+            extraWords.push(w);
+          }
+        }
+      }
+      const hasOverflow = extraWords.length > COMPACT_PREVIEW_LIMIT;
+      if (!hasOverflow) previewExpanded = false;
+      const shownWords = previewExpanded ? extraWords : extraWords.slice(0, COMPACT_PREVIEW_LIMIT);
+      const hiddenCount = Math.max(0, extraWords.length - shownWords.length);
+      const sample = extraWords.length
+        ? `${baseSample}\nСвои слова: ${shownWords.join('  ')}${hiddenCount > 0 ? `  (+${hiddenCount})` : ''}`
+        : baseSample;
+
+      if (previewToggleBtn) {
+        if (hasOverflow) {
+          previewToggleBtn.style.display = 'inline-flex';
+          previewToggleBtn.textContent = previewExpanded
+            ? 'Свернуть ▴'
+            : `Развернуть все (+${hiddenCount}) ▾`;
+        } else {
+          previewToggleBtn.style.display = 'none';
+        }
+      }
+      previewEl.style.maxHeight = previewExpanded ? '140px' : '';
+      previewEl.style.overflowY = previewExpanded ? 'auto' : '';
       // Safe HTML token preview
       let tokens = [{ text: sample, style: '' }];
       for (const r of rules) {
@@ -1585,6 +1804,7 @@ window.AuraModals = (() => {
         }
         tokens = next;
       }
+      previewEl.style.whiteSpace = 'pre-wrap';
       previewEl.innerHTML = tokens.map(t => t.style ? `<span style="${t.style}">${esc(t.text)}</span>` : esc(t.text)).join('');
     }
 
@@ -1597,7 +1817,7 @@ window.AuraModals = (() => {
       listEl.innerHTML = rules.map((r, i) => {
         const simple = isSimpleWordRule(r);
         return `
-          <div class="list-card" style="cursor:default;gap:6px;" data-i="${i}">
+          <div class="list-card" style="cursor:default;gap:7px;flex-shrink:0;overflow:visible;padding:10px 12px;" data-i="${i}">
             <div style="display:flex;gap:8px;align-items:center;">
               <input type="checkbox" class="hl-en" ${r.enabled ? 'checked' : ''} title="Включить/выключить" />
               <input class="input hl-name" style="flex:1;height:28px;" value="${esc(r.name)}" placeholder="Название правила" />
@@ -1609,9 +1829,12 @@ window.AuraModals = (() => {
               <label class="checkbox-row" style="font-size:11.5px;"><input type="checkbox" class="hl-bold" ${r.bold ? 'checked' : ''} /> Жирный</label>
               <button class="mini-btn del hl-del" title="Удалить">✕</button>
             </div>
-            <input class="input mono hl-pat" style="height:28px;font-size:12px;"
-                   value="${esc(simple ? extractSimpleWords(r.pattern) : r.pattern)}"
-                   placeholder="${simple ? 'Введите слова через запятую, напр.: error, fail, down' : 'Регулярное выражение (Regex)'}" />
+            <div style="display:flex;gap:8px;align-items:center;">
+              <span class="hl-pat-label" style="font-size:11.5px;color:var(--text-muted);white-space:nowrap;">${simple ? 'Слова:' : 'Regex:'}</span>
+              <input class="input mono hl-pat" style="flex:1;height:28px;font-size:12px;"
+                     value="${esc(simple ? extractSimpleWords(r.pattern) : r.pattern)}"
+                     placeholder="${simple ? 'Введите слова через запятую, напр.: error, fail, down, ошибка' : 'Регулярное выражение (Regex)'}" />
+            </div>
           </div>
         `;
       }).join('');
@@ -1628,7 +1851,9 @@ window.AuraModals = (() => {
           rules[idx]._simple = modeEl.value === 'words';
           if (rules[idx]._simple) patEl.value = extractSimpleWords(rules[idx].pattern);
           else patEl.value = rules[idx].pattern;
-          patEl.placeholder = rules[idx]._simple ? 'Введите слова через запятую, напр.: error, fail, down' : 'Регулярное выражение (Regex)';
+          const lbl = card.querySelector('.hl-pat-label');
+          if (lbl) lbl.textContent = rules[idx]._simple ? 'Слова:' : 'Regex:';
+          patEl.placeholder = rules[idx]._simple ? 'Введите слова через запятую, напр.: error, fail, down, ошибка' : 'Регулярное выражение (Regex)';
         };
         patEl.oninput = e => {
           rules[idx].pattern = modeEl.value === 'words'
@@ -1657,6 +1882,8 @@ window.AuraModals = (() => {
         });
         renderRules();
         listEl.scrollTop = listEl.scrollHeight;
+        const lastPat = listEl.querySelector('.list-card:last-child .hl-pat');
+        if (lastPat && p.simpleMode) lastPat.focus();
       };
     });
 
@@ -1909,6 +2136,11 @@ window.AuraModals = (() => {
       { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Шрифт интерфейса и его размер', desc: 'Segoe UI, Inter, Arial, Cascadia (11–18 px)', kw: 'шрифт меню интерфейс размер font ui' },
       { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Только значки в верхней шапке (без подписей)', desc: 'Скрывает подписи кнопок вверху — оставляет больше места под IP и панель переменных', kw: 'шапка значки иконки верхняя панель titlebar icons' },
       { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Расположение и стиль боковой панели', desc: 'Слева/справа, сверху (авто-значки), сверху только значки, вертикальные вкладки, плитки или сбоку только значки', kw: 'боковая панель sidebar значки иконки вкладки слева справа icons авто' },
+      { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Анимации интерфейса (Полная / Лёгкая / Отключить)', desc: 'Управляет всеми эффектами программы: вкладками, окнами, группами, закладками и макросами', kw: 'анимация анимации плитки закладки макросы вкладки переходы плавность отключить animation subtle none full' },
+      { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Пульсация зелёной точки на активной вкладке', desc: 'Мягкое «дыхание» зелёного индикатора подключённой активной вкладки (отключаемо)', kw: 'пульсация точка индикатор зелёная вкладка моргание pulse dot active tab' },
+      { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Акцентная рамка и полоска на активной вкладке', desc: 'Выделять активную вкладку цветной рамкой и полоской снизу или оставить чистый минимализм', kw: 'активная вкладка рамка полоска подсветка минимализм tab border accent highlight' },
+      { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Скругление углов окна (Windows 11)', desc: 'Опциональные мягкие закруглённые углы контура окна программы (применяется сразу)', kw: 'скругление углы контур окно рамка rounded corners window dwm' },
+      { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Восстанавливать открытые вкладки при запуске', desc: 'Опционально: запоминает открытые сессии (без паролей) и открывает их снова после перезапуска', kw: 'восстановление автосохранение сессии вкладки запуск перезапуск restore tabs session' },
       { cat: 'ui', catLabel: 'Интерфейс и панель', title: 'Безопасный рендеринг (откл. GPU WebView2)', desc: 'Защита от сброса видеодрайвера NVIDIA nvlddmkm', kw: 'gpu видеокарта nvidia nvlddmkm ускорение рендеринг черный экран' },
       { cat: 'term', catLabel: 'Терминал и шрифт', title: 'Фон консоли (отдельно от темы)', desc: 'Контрастный чёрный, тёмно-синий, светлый или свой цвет командной строки', kw: 'консоль фон черный белый контраст цвет терминала background' },
       { cat: 'term', catLabel: 'Терминал и шрифт', title: 'Шрифт терминала и размер символов', desc: 'Cascadia Mono, JetBrains Mono, Consolas, Fira Code (10–24 px)', kw: 'шрифт терминала консоли размер font size mono' },
@@ -1921,7 +2153,7 @@ window.AuraModals = (() => {
       { cat: 'highlight', catLabel: 'Подсветка вывода', title: 'Подсветка синтаксиса (IP, MAC, ошибки, свои слова)', desc: 'Редактор правил подсветки вывода терминала', kw: 'подсветка синтаксис ip mac цвет regex правила' },
       { cat: 'monitor', catLabel: 'Мониторинг и логи', title: 'Анти-разрыв сессий (Keep-Alive)', desc: 'SSH KeepAlive и Telnet IAC NOP каждые 30–300 сек', kw: 'keep-alive keepalive антиразрыв разрыв тайм-аут соединение' },
       { cat: 'monitor', catLabel: 'Мониторинг и логи', title: 'Мониторинг нагрузки SSH (CPU / RAM / Трафик)', desc: 'Графики в нижней панели и интервал опроса', kw: 'мониторинг графики cpu ram трафик опрос роутер' },
-      { cat: 'monitor', catLabel: 'Мониторинг и логи', title: 'Логирование сессий, лимиты и очистка логов', desc: 'Макс. файлов, срок хранения, размер, история недавних', kw: 'логи история недавние очистка лимит размер файлы log recent' },
+      { cat: 'monitor', catLabel: 'Мониторинг и логи', title: 'Папка логов, поиск по логам, лимиты и удаление', desc: 'Выбор своей директории для логов, поиск по файлам, удаление через интерфейс, лимиты хранения', kw: 'логи папка директория путь поиск история недавние очистка удалить лимит размер файлы log dir path search recent' },
       { cat: 'security', catLabel: 'Портативность и сброс', title: 'Экспорт и импорт данных (.auraterm.json)', desc: 'Выборочный перенос настроек, закладок, подсетей, макросов и паролей', kw: 'экспорт импорт бекап бэкап резервная копия перенос json' },
       { cat: 'security', catLabel: 'Портативность и сброс', title: 'Мастер-пароль (AES-256-GCM)', desc: 'Дополнительное шифрование хранилища паролей', kw: 'мастер пароль шифрование безопасность aes' },
       { cat: 'security', catLabel: 'Портативность и сброс', title: 'Сброс настроек и полный заводской сброс', desc: 'Сбросить только параметры или очистить всё до заводского состояния', kw: 'сброс заводской удалить все очистить reset factory' },
@@ -2151,6 +2383,47 @@ window.AuraModals = (() => {
           </div>
           <div class="setting-row-card">
             <div class="setting-row-info">
+              <div class="setting-row-title">Анимации интерфейса</div>
+              <div class="setting-row-desc">Действует на всю программу: вкладки, модальные окна, группы, закладки, подсети и макросы.</div>
+            </div>
+            <div class="setting-row-ctrl">
+              <select id="sw-ui-anim">
+                <option value="full" ${!s.uiAnimations || s.uiAnimations === 'full' ? 'selected' : ''}>Полная (все эффекты и увеличение карточек)</option>
+                <option value="subtle" ${s.uiAnimations === 'subtle' ? 'selected' : ''}>Лёгкая (плавно, без увеличения карточек)</option>
+                <option value="none" ${s.uiAnimations === 'none' ? 'selected' : ''}>Отключить все анимации</option>
+              </select>
+            </div>
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Пульсация зелёной точки на активной вкладке</div>
+              <div class="setting-row-desc">Мягкое плавное «дыхание» зелёного индикатора на активной подключённой вкладке (можно отключить отдельно от остальных анимаций).</div>
+            </div>
+            ${toggleHtml('sw-pulse-active-dot', s.pulseActiveTabDot !== false)}
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Акцентная рамка и полоска у активной вкладки</div>
+              <div class="setting-row-desc">ВКЛ — яркая акцентная рамка и нижняя полоска; ВЫКЛ — чистый минимализм (только мягкий фон, а у цветных вкладок — тонкая линия сверху).</div>
+            </div>
+            ${toggleHtml('sw-active-tab-accent', !!s.activeTabAccent)}
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Скругление углов окна (Windows 11)</div>
+              <div class="setting-row-desc">Опциональные мягкие скруглённые углы контура окна через нативный Windows DWM (применяется мгновенно без нагрузки).</div>
+            </div>
+            ${toggleHtml('sw-rounded-corners', !!s.roundedWindowCorners)}
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Восстанавливать открытые вкладки при запуске</div>
+              <div class="setting-row-desc">Опционально: сохраняет список открытых вкладок (хост, протокол, закладка — без паролей) и восстанавливает их при следующем запуске программы.</div>
+            </div>
+            ${toggleHtml('sw-restore-tabs', !!s.restoreSessionOnStart)}
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
               <div class="setting-row-title">Безопасный рендеринг (откл. GPU WebView2)</div>
               <div class="setting-row-desc">Отключает аппаратное ускорение видеокарты (защита от сброса драйвера NVIDIA nvlddmkm). Применяется после перезапуска.</div>
             </div>
@@ -2183,6 +2456,35 @@ window.AuraModals = (() => {
         document.getElementById('sw-tb-icons-only').onchange = e => {
           s.titlebarIconsOnly = e.target.checked;
           try { localStorage.setItem('auraterm_titlebar_icons_only', s.titlebarIconsOnly ? '1' : '0'); } catch {}
+          persistAll();
+        };
+        document.getElementById('sw-ui-anim').onchange = e => {
+          s.uiAnimations = e.target.value || 'full';
+          try { localStorage.setItem('auraterm_ui_animations', s.uiAnimations); } catch {}
+          persistAll();
+        };
+        document.getElementById('sw-pulse-active-dot').onchange = e => {
+          s.pulseActiveTabDot = e.target.checked;
+          try { localStorage.setItem('auraterm_pulse_active_dot', s.pulseActiveTabDot ? '1' : '0'); } catch {}
+          persistAll();
+        };
+        document.getElementById('sw-active-tab-accent').onchange = e => {
+          s.activeTabAccent = e.target.checked;
+          try { localStorage.setItem('auraterm_active_tab_accent', s.activeTabAccent ? '1' : '0'); } catch {}
+          persistAll();
+        };
+        document.getElementById('sw-rounded-corners').onchange = e => {
+          s.roundedWindowCorners = e.target.checked;
+          persistAll();
+        };
+        document.getElementById('sw-restore-tabs').onchange = e => {
+          s.restoreSessionOnStart = e.target.checked;
+          if (!s.restoreSessionOnStart) {
+            s.savedTabs = [];
+            try { localStorage.removeItem('auraterm_saved_tabs'); } catch {}
+          } else {
+            app.snapshotOpenTabs?.();
+          }
           persistAll();
         };
         document.getElementById('sw-disable-gpu').onchange = e => {
@@ -2541,7 +2843,7 @@ window.AuraModals = (() => {
           <div class="setting-row-card">
             <div class="setting-row-info">
               <div class="setting-row-title">Автоматический Keep-Alive (анти-разрыв сессий)</div>
-              <div class="setting-row-desc">Безопасно поддерживает неактивные Telnet (IAC NOP) и SSH сессии, чтобы OLT и коммутаторы не рвали соединение.</div>
+              <div class="setting-row-desc">Безопасно поддерживает неактивные SSH и Telnet сессии (серверы, VPS, роутеры, коммутаторы, OLT), чтобы соединение не рвалось при простое.</div>
             </div>
             ${toggleHtml('sw-ka-on', s.enableKeepAlive !== false)}
           </div>
@@ -2618,12 +2920,27 @@ window.AuraModals = (() => {
               </select>
             </div>
           </div>
-          <div class="setting-row-card">
+          <div class="setting-row-card" style="flex-direction:column;align-items:stretch;gap:8px;">
             <div class="setting-row-info">
-              <div class="setting-row-title">Очистка логов сессий (data/logs)</div>
+              <div class="setting-row-title">Папка для сохранения логов</div>
+              <div class="setting-row-desc">Оставьте пустым для портативной папки <code>data/logs</code> рядом с программой или укажите свою директорию.</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+              <input id="sw-log-dir" class="input mono" style="flex:1;min-width:200px;height:30px;font-size:12px;" value="${esc(s.customLogsDirectory || '')}" placeholder="По умолчанию: data/logs" />
+              <button class="btn" id="sw-log-dir-pick" style="height:30px;">📁 Выбрать…</button>
+              <button class="btn" id="sw-log-dir-open" style="height:30px;" title="Открыть текущую папку логов в Проводнике">📂</button>
+              <button class="btn" id="sw-log-dir-reset" style="height:30px;" title="Вернуть папку по умолчанию (data/logs)">↺</button>
+            </div>
+          </div>
+          <div class="setting-row-card" style="align-items:center;gap:12px;">
+            <div class="setting-row-info" style="min-width:0;flex:1;">
+              <div class="setting-row-title">Локальные логи сессий</div>
               <div class="setting-row-desc" id="sw-log-stats">Подсчёт файлов логов…</div>
             </div>
-            <button class="btn btn-danger" id="sw-clear-logs">🗑 Очистить логи</button>
+            <div style="display:flex;gap:8px;flex-wrap:nowrap;flex-shrink:0;align-items:center;">
+              <button class="btn" id="sw-search-logs" style="white-space:nowrap;">🔍 Поиск / Просмотр</button>
+              <button class="btn btn-danger" id="sw-clear-logs" style="white-space:nowrap;">🗑 Удалить все</button>
+            </div>
           </div>
         `;
         const updateLogStats = async () => {
@@ -2633,7 +2950,8 @@ window.AuraModals = (() => {
             const st = await app.rpc('getLogStats', {});
             if (st && !st.error) {
               const mb = ((st.totalBytes || 0) / (1024 * 1024)).toFixed(2);
-              elStats.textContent = `Сейчас сохранено: ${st.fileCount || 0} файл(ов) • ${mb} МБ`;
+              elStats.textContent = `Сохранено: ${st.fileCount || 0} файл(ов) • ${mb} МБ`;
+              if (st.logsDir) elStats.title = st.logsDir;
             }
           } catch {}
         };
@@ -2654,6 +2972,43 @@ window.AuraModals = (() => {
             if (res && !res.error) app.applyState(res);
           } catch {}
         };
+        const logDirEl = document.getElementById('sw-log-dir');
+        const applyLogDir = async newDir => {
+          s.customLogsDirectory = (newDir || '').trim();
+          if (logDirEl) logDirEl.value = s.customLogsDirectory;
+          try {
+            const res = await app.rpc('saveSettings', s);
+            if (res && !res.error) app.applyState(res);
+          } catch {}
+          updateLogStats();
+        };
+        if (logDirEl) logDirEl.onchange = e => applyLogDir(e.target.value);
+        const logDirPickBtn = document.getElementById('sw-log-dir-pick');
+        if (logDirPickBtn) {
+          logDirPickBtn.onclick = async () => {
+            try {
+              const res = await app.rpc('pickLogsDirectory', {});
+              if (res && !res.cancelled && res.path) {
+                await applyLogDir(res.path);
+                app.toast('Папка для логов изменена', 'success');
+              }
+            } catch (err) { app.toast(err.message, 'error'); }
+          };
+        }
+        const logDirOpenBtn = document.getElementById('sw-log-dir-open');
+        if (logDirOpenBtn) {
+          logDirOpenBtn.onclick = () => app.rpc('openLogsFolder', {}).catch(err => app.toast(err.message, 'error'));
+        }
+        const logDirResetBtn = document.getElementById('sw-log-dir-reset');
+        if (logDirResetBtn) {
+          logDirResetBtn.onclick = async () => {
+            await applyLogDir('');
+            app.toast('Возвращена папка по умолчанию (data/logs)', 'info');
+          };
+        }
+
+        const searchLogsBtn = document.getElementById('sw-search-logs');
+        if (searchLogsBtn) searchLogsBtn.onclick = () => openLogSearchModal(app);
         document.getElementById('sw-clear-logs').onclick = () => {
           showSubModal(`
             <div class="modal-header">
@@ -2865,8 +3220,11 @@ window.AuraModals = (() => {
           uiScale: 1.0,
           uiFontFamily: "'Segoe UI Variable', 'Segoe UI', -apple-system, sans-serif",
           uiFontSize: 13,
-          sidebarPosition: 'left',
+          sidebarPosition: 'right',
           sidebarTabsMode: 'top',
+          uiAnimations: 'full',
+          pulseActiveTabDot: true,
+          activeTabAccent: false,
           sidebarTabOrder: ['bookmarks', 'subnets', 'macros', 'sftp', 'themes'],
           lineHeight: 1.25,
           cursorStyle: 'bar',
@@ -3588,11 +3946,366 @@ window.AuraModals = (() => {
     render();
   }
 
+  // ==================== LOG SEARCH MODAL ====================
+  function openLogSearchModal(app) {
+    let syntaxEnabled = app.state.settings.enableSyntaxHighlighting !== false;
+    let wrapEnabled = false;
+    let isFullscreen = false;
+    let listHidden = false;
+    let lastPreviewData = null;
+    let lastTargetLine = 0;
+
+    showModal(`
+      <div class="modal-header log-drag-hdr" style="cursor:move;user-select:none;" title="Потяните за шапку, чтобы переместить окно">
+        <div class="modal-title">🔍 Поиск и просмотр логов сессий</div>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button class="mini-btn" id="log-toggle-list" title="Скрыть / показать список файлов слева (только просмотр лога)">◫</button>
+          <button class="mini-btn" id="log-toggle-full" title="Развернуть на весь экран / вернуть обычный размер">⤢</button>
+          <button class="mini-btn" id="m-close" title="Закрыть">✕</button>
+        </div>
+      </div>
+      <div class="modal-body log-modal-body" style="gap:10px;flex:1;min-height:0;overflow:hidden;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-shrink:0;">
+          <input id="log-q" class="input" style="flex:1;min-width:200px;" placeholder="Текст, IP, MAC, ошибка или команда..." autocomplete="off" />
+          <input id="log-file-filter" class="input" style="width:170px;" placeholder="Фильтр файла (хост/дата)" autocomplete="off" />
+          <label class="checkbox-row" style="gap:5px;white-space:nowrap;" title="Искать как регулярное выражение (RegExp)">
+            <input type="checkbox" id="log-regex" />
+            <span><code>.*</code> Regex</span>
+          </label>
+          <button class="btn btn-primary" id="log-run-btn">Найти</button>
+        </div>
+        <div id="log-status" style="font-size:12px;color:var(--text-muted);flex-shrink:0;">Загрузка списка логов…</div>
+        <div class="log-search-split" id="log-split">
+          <div class="log-search-list" id="log-results"></div>
+          <div class="log-preview-box">
+            <div class="log-preview-hdr">
+              <span id="log-preview-title" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;">Выберите совпадение или файл</span>
+              <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+                <button type="button" class="log-tool-btn ${syntaxEnabled ? 'active' : ''}" id="log-syntax-btn" title="Подсветка синтаксиса (использует ваши правила IP, MAC, ошибок и своих слов)">🎨 Подсветка</button>
+                <button type="button" class="log-tool-btn" id="log-wrap-btn" title="Включить / выключить перенос длинных строк по словам">↩ Перенос</button>
+                <button type="button" class="btn" id="log-copy-btn" style="height:26px;padding:0 9px;font-size:11.5px;display:none;">📋 Копировать</button>
+              </div>
+            </div>
+            <pre class="log-preview-body mono" id="log-preview-body">Нажмите на любую строку или файл слева, чтобы посмотреть контекст лога.</pre>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer" style="flex-shrink:0;">
+        <span style="margin-right:auto;font-size:11.5px;color:var(--text-muted);">Окно можно перетаскивать за шапку и растягивать за правый нижний угол</span>
+        <button class="btn" id="m-cancel">Закрыть</button>
+      </div>
+    `, true);
+
+    const modalEl = document.querySelector('#modal-backdrop .modal');
+    if (modalEl) modalEl.classList.add('log-viewer-modal');
+
+    document.getElementById('m-close').onclick = closeModal;
+    document.getElementById('m-cancel').onclick = closeModal;
+
+    const qEl = document.getElementById('log-q');
+    const fileFilterEl = document.getElementById('log-file-filter');
+    const regexEl = document.getElementById('log-regex');
+    const statusEl = document.getElementById('log-status');
+    const splitEl = document.getElementById('log-split');
+    const resultsEl = document.getElementById('log-results');
+    const previewTitleEl = document.getElementById('log-preview-title');
+    const previewBodyEl = document.getElementById('log-preview-body');
+    const copyBtn = document.getElementById('log-copy-btn');
+    const syntaxBtn = document.getElementById('log-syntax-btn');
+    const wrapBtn = document.getElementById('log-wrap-btn');
+    const toggleListBtn = document.getElementById('log-toggle-list');
+    const toggleFullBtn = document.getElementById('log-toggle-full');
+    const dragHdr = document.querySelector('.log-drag-hdr');
+
+    // Drag modal freely by header (when not fullscreen)
+    if (dragHdr && modalEl) {
+      let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+      dragHdr.addEventListener('mousedown', e => {
+        if (isFullscreen || e.target.closest('button')) return;
+        dragging = true;
+        const rect = modalEl.getBoundingClientRect();
+        sx = e.clientX; sy = e.clientY;
+        ox = rect.left; oy = rect.top;
+        modalEl.style.position = 'fixed';
+        modalEl.style.margin = '0';
+        modalEl.style.left = ox + 'px';
+        modalEl.style.top = oy + 'px';
+        e.preventDefault();
+      });
+      const onMove = e => {
+        if (!dragging) return;
+        const nx = Math.max(8, Math.min(window.innerWidth - 120, ox + (e.clientX - sx)));
+        const ny = Math.max(8, Math.min(window.innerHeight - 80, oy + (e.clientY - sy)));
+        modalEl.style.left = nx + 'px';
+        modalEl.style.top = ny + 'px';
+      };
+      const onUp = () => { dragging = false; };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      const origClose = closeModal;
+      const cleanupDrag = () => {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+      };
+      document.getElementById('m-close').onclick = () => { cleanupDrag(); origClose(); };
+      document.getElementById('m-cancel').onclick = () => { cleanupDrag(); origClose(); };
+    }
+
+    if (toggleListBtn) {
+      toggleListBtn.onclick = () => {
+        listHidden = !listHidden;
+        splitEl.classList.toggle('list-hidden', listHidden);
+        toggleListBtn.classList.toggle('active', listHidden);
+      };
+    }
+
+    if (toggleFullBtn && modalEl) {
+      toggleFullBtn.onclick = () => {
+        isFullscreen = !isFullscreen;
+        modalEl.classList.toggle('log-fullscreen', isFullscreen);
+        if (isFullscreen) {
+          modalEl.style.position = '';
+          modalEl.style.left = '';
+          modalEl.style.top = '';
+          modalEl.style.width = '';
+          modalEl.style.height = '';
+        }
+        toggleFullBtn.classList.toggle('active', isFullscreen);
+      };
+    }
+
+    let lastPreviewPlain = '';
+
+    function fmtSize(bytes) {
+      if (bytes < 1024) return `${bytes} Б`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+    }
+
+    function compileLogHighlightRules() {
+      const compiled = [];
+      const rules = (app.state.settings && app.state.settings.highlightRules) || [];
+      for (const r of rules) {
+        if (!r || !r.enabled || !r.pattern) continue;
+        try {
+          compiled.push({
+            rx: new RegExp(r.pattern, 'gi'),
+            style: `color:${esc(r.color || '#64D2FF')};${r.bold ? 'font-weight:700;' : ''}`
+          });
+        } catch {}
+      }
+      return compiled;
+    }
+
+    function highlightText(raw, query, isRegex, compiledSyntax) {
+      let tokens = [{ text: raw, style: '', mark: false }];
+
+      // 1. Optional syntax highlighting rules (IPv4, MAC, errors, custom words)
+      if (compiledSyntax && compiledSyntax.length) {
+        for (const rule of compiledSyntax) {
+          const next = [];
+          for (const tk of tokens) {
+            if (tk.style) { next.push(tk); continue; }
+            rule.rx.lastIndex = 0;
+            let last = 0, m, guard = 0;
+            while ((m = rule.rx.exec(tk.text)) !== null && guard++ < 60) {
+              if (!m[0]) { rule.rx.lastIndex++; continue; }
+              if (m.index > last) next.push({ text: tk.text.slice(last, m.index), style: '', mark: false });
+              next.push({ text: m[0], style: rule.style, mark: false });
+              last = m.index + m[0].length;
+            }
+            if (last < tk.text.length) next.push({ text: tk.text.slice(last), style: '', mark: false });
+          }
+          tokens = next;
+        }
+      }
+
+      // 2. Search query highlight on top
+      if (query) {
+        try {
+          const safeRx = isRegex
+            ? new RegExp(query, 'gi')
+            : new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+          const next = [];
+          for (const tk of tokens) {
+            safeRx.lastIndex = 0;
+            let last = 0, m, guard = 0;
+            while ((m = safeRx.exec(tk.text)) !== null && guard++ < 50) {
+              if (!m[0]) { safeRx.lastIndex++; continue; }
+              if (m.index > last) next.push({ text: tk.text.slice(last, m.index), style: tk.style, mark: false });
+              next.push({ text: m[0], style: tk.style, mark: true });
+              last = m.index + m[0].length;
+            }
+            if (last < tk.text.length) next.push({ text: tk.text.slice(last), style: tk.style, mark: false });
+          }
+          tokens = next;
+        } catch {}
+      }
+
+      return tokens.map(tk => {
+        const safe = esc(tk.text);
+        if (tk.mark && tk.style) return `<mark class="log-hl" style="${tk.style}">${safe}</mark>`;
+        if (tk.mark) return `<mark class="log-hl">${safe}</mark>`;
+        if (tk.style) return `<span style="${tk.style}">${safe}</span>`;
+        return safe;
+      }).join('');
+    }
+
+    function renderLoadedPreview() {
+      if (!lastPreviewData) return;
+      const res = lastPreviewData;
+      const query = qEl.value.trim();
+      const isRegex = !!regexEl.checked;
+      const compiledSyntax = syntaxEnabled ? compileLogHighlightRules() : null;
+      const lines = res.lines || [];
+      previewBodyEl.classList.toggle('wrap', wrapEnabled);
+      previewBodyEl.innerHTML = lines.map(l => {
+        const isHit = lastTargetLine > 0 && l.n === lastTargetLine;
+        return `<div class="log-line ${isHit ? 'hit' : ''}" data-ln="${l.n}"><span class="log-ln">${l.n}</span><span class="log-lt">${highlightText(l.text, query, isRegex, compiledSyntax)}</span></div>`;
+      }).join('') || '<div class="empty-hint">Файл пуст.</div>';
+      const hitEl = previewBodyEl.querySelector('.log-line.hit');
+      if (hitEl) hitEl.scrollIntoView({ block: 'center' });
+    }
+
+    if (syntaxBtn) {
+      syntaxBtn.onclick = () => {
+        syntaxEnabled = !syntaxEnabled;
+        syntaxBtn.classList.toggle('active', syntaxEnabled);
+        renderLoadedPreview();
+      };
+    }
+
+    if (wrapBtn) {
+      wrapBtn.onclick = () => {
+        wrapEnabled = !wrapEnabled;
+        wrapBtn.classList.toggle('active', wrapEnabled);
+        previewBodyEl.classList.toggle('wrap', wrapEnabled);
+      };
+    }
+
+    async function openPreview(fileName, targetLine = 0) {
+      previewTitleEl.textContent = targetLine > 0 ? `${fileName} (строка ${targetLine})` : fileName;
+      previewBodyEl.textContent = 'Чтение файла…';
+      copyBtn.style.display = 'none';
+      try {
+        const res = await app.rpc('readSessionLog', { fileName, aroundLine: targetLine, maxLines: 220 });
+        if (res && res.error) throw new Error(res.error);
+        const lines = res.lines || [];
+        lastPreviewData = res;
+        lastTargetLine = targetLine;
+        lastPreviewPlain = lines.map(l => l.text).join('\n');
+        previewTitleEl.textContent = `${res.fileName} · строки ${res.startLine}–${res.endLine} из ${res.totalLines} (${fmtSize(res.sizeBytes || 0)})`;
+        copyBtn.style.display = lines.length ? '' : 'none';
+        renderLoadedPreview();
+      } catch (e) {
+        previewBodyEl.textContent = 'Ошибка чтения лога: ' + e.message;
+      }
+    }
+
+    copyBtn.onclick = async () => {
+      const sel = window.getSelection ? window.getSelection() : null;
+      const selText = (sel && sel.rangeCount > 0 && previewBodyEl.contains(sel.anchorNode))
+        ? sel.toString()
+        : '';
+      const toCopy = selText || lastPreviewPlain;
+      if (!toCopy) return;
+      try {
+        await navigator.clipboard.writeText(toCopy);
+        app.toast(selText ? 'Выделенный фрагмент скопирован' : 'Весь лог скопирован', 'success');
+      } catch {
+        app.toast('Не удалось скопировать в буфер', 'error');
+      }
+    };
+
+    async function runSearch() {
+      const query = qEl.value.trim();
+      const fileFilter = fileFilterEl.value.trim();
+      const useRegex = !!regexEl.checked;
+      statusEl.textContent = 'Поиск…';
+      try {
+        const res = await app.rpc('searchSessionLogs', { query, useRegex, fileFilter, maxMatches: 200 });
+        if (res && res.error) throw new Error(res.error);
+
+        if (!query) {
+          const files = res.files || [];
+          statusEl.textContent = files.length
+            ? `Сохранённых логов: ${res.totalFiles || files.length}. Введите запрос для поиска или выберите файл для просмотра.`
+            : 'Файлов логов пока нет (включите логирование сессий в настройках).';
+          if (!files.length) {
+            resultsEl.innerHTML = `<div class="empty-hint">В папке <code>data/logs</code> пока нет записей.</div>`;
+            return;
+          }
+          resultsEl.innerHTML = files.map(f => `
+            <div class="log-res-item" data-file="${esc(f.fileName)}" data-line="0">
+              <div class="log-res-top">
+                <span class="log-res-file">${esc(f.fileName)}</span>
+                <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                  <span class="log-res-meta">${fmtSize(f.sizeBytes || 0)}</span>
+                  <button type="button" class="mini-btn del log-del-btn" data-del-file="${esc(f.fileName)}" title="Удалить этот файл лога с диска" style="width:22px;height:22px;font-size:11px;">✕</button>
+                </div>
+              </div>
+              <div class="log-res-meta">${esc(f.modifiedUtc || '')}</div>
+            </div>
+          `).join('');
+          resultsEl.querySelectorAll('.log-del-btn').forEach(delBtn => {
+            delBtn.onclick = async e => {
+              e.stopPropagation();
+              const fn = delBtn.dataset.delFile;
+              try {
+                await app.rpc('deleteSessionLog', { fileName: fn });
+                app.toast(`Файл ${fn} удалён`, 'info');
+                runSearch();
+              } catch (err) {
+                app.toast('Не удалось удалить (возможно, сессия ещё открыта)', 'warning');
+              }
+            };
+          });
+        } else {
+          const matches = res.matches || [];
+          statusEl.textContent = matches.length
+            ? `Найдено совпадений: ${matches.length}${res.truncated ? ' (показаны первые 200)' : ''} в ${res.matchedFileCount || 0} из ${res.totalFiles || 0} файлов`
+            : `Совпадений не найдено (проверено файлов: ${res.totalFiles || 0})`;
+          if (!matches.length) {
+            resultsEl.innerHTML = `<div class="empty-hint">По запросу «${esc(query)}» ничего не найдено.</div>`;
+            return;
+          }
+          resultsEl.innerHTML = matches.map(m => `
+            <div class="log-res-item" data-file="${esc(m.fileName)}" data-line="${m.lineNumber}">
+              <div class="log-res-top">
+                <span class="log-res-file">${esc(m.fileName)}</span>
+                <span class="log-res-meta">стр. ${m.lineNumber}</span>
+              </div>
+              <div class="log-res-line mono">${highlightText(m.line || '', query, useRegex)}</div>
+            </div>
+          `).join('');
+        }
+
+        resultsEl.querySelectorAll('.log-res-item').forEach(el => {
+          el.onclick = () => {
+            resultsEl.querySelectorAll('.log-res-item.active').forEach(x => x.classList.remove('active'));
+            el.classList.add('active');
+            openPreview(el.dataset.file, parseInt(el.dataset.line, 10) || 0);
+          };
+        });
+      } catch (e) {
+        statusEl.textContent = 'Ошибка поиска: ' + e.message;
+        resultsEl.innerHTML = `<div class="empty-hint">${esc(e.message)}</div>`;
+      }
+    }
+
+    document.getElementById('log-run-btn').onclick = runSearch;
+    qEl.onkeydown = e => { if (e.key === 'Enter') runSearch(); };
+    fileFilterEl.onkeydown = e => { if (e.key === 'Enter') runSearch(); };
+    setTimeout(() => qEl.focus(), 30);
+    runSearch();
+  }
+
   return {
     openNewConnectionModal,
     openBookmarkModal,
     openSubnetRuleModal,
     openMacroModal,
+    openMacroTimerModal,
     openMasterPasswordModal,
     openChmodModal,
     openRemoteEditorModal,
@@ -3604,6 +4317,7 @@ window.AuraModals = (() => {
     openSettingsModal,
     openThemeBuilderModal,
     openProfilesModal,
+    openLogSearchModal,
     closeModal,
     closeSubModal
   };

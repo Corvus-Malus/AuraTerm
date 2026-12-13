@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AuraTerm</title>
   <link rel="stylesheet" href="vendor/xterm.css" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=20261214" />
 </head>
 <body>
   <div id="app">
@@ -22,12 +22,10 @@
       <!-- Quick Connect Address Bar -->
       <div class="quick-connect-wrap" id="qc-wrap">
         <div class="quick-connect-bar">
-          <select id="qc-proto-mode" class="qc-proto-select" title="Протокол по умолчанию для быстрого подключения">
-            <option value="Ask">Спросить</option>
-            <option value="Telnet">Telnet</option>
-            <option value="Ssh">SSH</option>
-            <option value="RawTcp">Raw TCP</option>
-          </select>
+          <button type="button" id="qc-proto-mode" class="qc-proto-select" title="Протокол по умолчанию для быстрого подключения">
+            <span id="qc-proto-label">Спросить</span>
+            <svg class="qc-proto-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
           <input id="qc-input" class="qc-input" type="text" autocomplete="off" spellcheck="false"
                  placeholder="IP или host:port (Enter)..." />
           <button id="qc-go-btn" class="qc-go-btn" title="Подключиться (Enter)">
@@ -35,6 +33,7 @@
             <span>Вход</span>
           </button>
         </div>
+        <div id="qc-proto-menu" class="qc-proto-menu" style="display:none;"></div>
         <div id="qc-ask-popover" class="qc-ask-popover" style="display:none;"></div>
       </div>
 
@@ -173,7 +172,7 @@
             </div>
             <div class="sftp-actions-bar">
               <button class="mini-btn" id="sftp-up" title="На уровень вверх (..)">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><polyline points="9 14 12 11 15 14"/><line x1="12" y1="11" x2="12" y2="17"/></svg>
               </button>
               <button class="mini-btn" id="sftp-download" title="Скачать выбранный файл">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
@@ -399,10 +398,10 @@
   <script src="i18n.js"></script>
   <script src="themes.js"></script>
   <script src="help_docs.js"></script>
-  <script src="modals.js"></script>
+  <script src="modals.js?v=20261214b"></script>
   <script src="sftp_monitor.js"></script>
   <!-- [EXPERIMENTAL_ONU_PORTS] Remove this line to disable/remove ONU module -->
   <script src="exp_onu_ports.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=20261214b"></script>
 </body>
 </html>

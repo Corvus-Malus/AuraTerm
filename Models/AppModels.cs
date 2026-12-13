@@ -9,7 +9,9 @@ public enum ProtocolType
     Ssh,
     Telnet,
     Serial,
-    RawTcp
+    RawTcp,
+    Rdp,
+    Web
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -18,7 +20,9 @@ public enum QuickConnectMode
     Ask,
     Telnet,
     Ssh,
-    RawTcp
+    RawTcp,
+    Rdp,
+    Web
 }
 
 public class Bookmark
@@ -117,6 +121,17 @@ public class VarBarProfileDefinition
     public List<VarBarFieldDefinition> Fields { get; set; } = new();
 }
 
+public class SavedTabEntry
+{
+    public ProtocolType Protocol { get; set; } = ProtocolType.Local;
+    public string Host { get; set; } = string.Empty;
+    public int Port { get; set; } = 0;
+    public string? BookmarkId { get; set; }
+    public string? ShellCommand { get; set; }
+    public string? Username { get; set; }
+    public int SerialBaudRate { get; set; } = 115200;
+}
+
 public class AppSettings
 {
     public string Language { get; set; } = "ru";
@@ -126,7 +141,7 @@ public class AppSettings
     public double UiScale { get; set; } = 1.0;
     public string UiFontFamily { get; set; } = "'Segoe UI Variable', 'Segoe UI', -apple-system, sans-serif";
     public int UiFontSize { get; set; } = 13;
-    public string SidebarPosition { get; set; } = "left"; // left | right
+    public string SidebarPosition { get; set; } = "right"; // left | right
     public string SidebarTabsMode { get; set; } = "top";  // top | vtabs | rail | icons
     public List<string> SidebarTabOrder { get; set; } = new() { "bookmarks", "subnets", "macros", "sftp", "themes" };
     public double LineHeight { get; set; } = 1.25;
@@ -144,6 +159,7 @@ public class AppSettings
     public string MacroPopupHotkey { get; set; } = "Ctrl+Space";      // Ctrl+Space | Alt+M | Ctrl+Shift+M | F1
     public string MacroRunClickMode { get; set; } = "single";         // single | double
     public bool EnableSessionLogging { get; set; } = true;
+    public string CustomLogsDirectory { get; set; } = string.Empty;
     public int MaxSessionLogFiles { get; set; } = 50;
     public int MaxSessionLogAgeDays { get; set; } = 30;
     public int MaxSessionLogSizeMb { get; set; } = 10;
@@ -156,7 +172,13 @@ public class AppSettings
     public bool AutoScroll { get; set; } = true;
     public bool CompactMode { get; set; } = false;
     public bool TitlebarIconsOnly { get; set; } = false;
+    public string UiAnimations { get; set; } = "full"; // full | subtle | none
+    public bool PulseActiveTabDot { get; set; } = true;
+    public bool ActiveTabAccent { get; set; } = false;
+    public bool RoundedWindowCorners { get; set; } = false;
     public bool DisableGpuAcceleration { get; set; } = false;
+    public bool RestoreSessionOnStart { get; set; } = false;
+    public List<SavedTabEntry> SavedTabs { get; set; } = new();
     public List<HighlightRule> HighlightRules { get; set; } = new();
     public List<string> CollapsedMacroFolders { get; set; } = new();
     public List<string> MacroFolders { get; set; } = new();

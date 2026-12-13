@@ -258,6 +258,38 @@
     const appEl = document.getElementById('app');
     if (appEl) {
       appEl.classList.toggle('compact-mode', !!state.settings.compactMode);
+      let animMode = state.settings.uiAnimations;
+      try {
+        const lsAnim = localStorage.getItem('auraterm_ui_animations');
+        if (!animMode && lsAnim) {
+          animMode = lsAnim;
+          state.settings.uiAnimations = animMode;
+        }
+      } catch {}
+      animMode = (animMode === 'subtle' || animMode === 'none') ? animMode : 'full';
+      appEl.classList.toggle('anim-subtle', animMode === 'subtle');
+      appEl.classList.toggle('anim-none', animMode === 'none');
+      document.body.classList.toggle('anim-none', animMode === 'none');
+
+      let pulseDot = state.settings.pulseActiveTabDot !== false;
+      try {
+        const lsPulse = localStorage.getItem('auraterm_pulse_active_dot');
+        if (state.settings.pulseActiveTabDot === undefined && lsPulse !== null) {
+          pulseDot = lsPulse === '1';
+          state.settings.pulseActiveTabDot = pulseDot;
+        }
+      } catch {}
+      appEl.classList.toggle('pulse-active-dot', pulseDot);
+
+      let tabAccent = !!state.settings.activeTabAccent;
+      try {
+        const lsTabAcc = localStorage.getItem('auraterm_active_tab_accent');
+        if (state.settings.activeTabAccent === undefined && lsTabAcc !== null) {
+          tabAccent = lsTabAcc === '1';
+          state.settings.activeTabAccent = tabAccent;
+        }
+      } catch {}
+      appEl.classList.toggle('tab-accent-active', tabAccent);
     }
     const cmpBtn = document.getElementById('btn-compact-toggle');
     if (cmpBtn) {
@@ -789,8 +821,21 @@
 
     try {
       entry.fitAddon.fit();
-      const cols = Math.max(8, entry.term.cols);
-      const rows = Math.max(4, entry.term.rows);
+      let cols = Math.max(8, entry.term.cols);
+      let rows = Math.max(4, entry.term.rows);
+
+      // Guard against subpixel / DPI bottom-line clipping: ensure rendered xterm screen never overflows host padding
+      const screenEl = entry.hostEl.querySelector('.xterm-screen');
+      if (screenEl && rows > 4) {
+        const cs = getComputedStyle(entry.hostEl);
+        const padBot = parseFloat(cs.paddingBottom) || 0;
+        const maxBottom = entry.hostEl.getBoundingClientRect().bottom - padBot + 0.5;
+        let guard = 0;
+        while (rows > 4 && guard++ < 4 && screenEl.getBoundingClientRect().bottom > maxBottom) {
+          rows -= 1;
+          entry.term.resize(cols, rows);
+        }
+      }
 
       if (forceNotify || cols !== entry.lastCols || rows !== entry.lastRows) {
         entry.lastCols = cols;
@@ -829,6 +874,24 @@
   }
 
   async function openConnection(req, placement = 'tab', splitTargetSessionId = null) {
+    if (req && (req.protocol === 'Rdp' || req.protocol === 'Web')) {
+      try {
+        const res = await rpc('launchExternal', req);
+        if (res && res.error) throw new Error(res.error);
+        if (res && res.recentHosts) {
+          state.recentHosts = res.recentHosts;
+          renderBookmarks();
+        }
+        const label = req.protocol === 'Rdp'
+          ? `🖥 Запущен RDP: ${res?.target || req.host}`
+          : `🌐 Открыто в браузере: ${res?.target || req.host}`;
+        toast(label, 'success');
+      } catch (e) {
+        toast('Ошибка запуска: ' + e.message, 'error');
+      }
+      return;
+    }
+
     if (typeof Terminal === 'undefined') {
       toast('Ошибка: библиотека xterm.js не загружена (проверьте wwwroot/vendor/xterm.min.js)', 'error');
       return;
@@ -888,6 +951,7 @@
       }
       updatePaneHeader(sessionId);
       updateTabTitles();
+      scheduleSaveOpenTabs();
       entry.term.focus();
     } catch (e) {
       entry.term.write(`\r\n\x1b[31mОшибка запуска сессии: ${e.message}\x1b[0m\r\n`);
@@ -938,6 +1002,7 @@
 
     renderTabs();
     renderWorkspace();
+    scheduleSaveOpenTabs();
   }
 
   function closeTab(tabId) {
@@ -967,6 +1032,7 @@
 
     renderTabs();
     renderWorkspace();
+    scheduleSaveOpenTabs();
   }
 
   function setActivePane(sessionId) {
@@ -1118,7 +1184,8 @@
     menu.classList.remove('hidden');
 
     menu.querySelectorAll('.ctx-item').forEach(el => {
-      el.onclick = async () => {
+      el.onclick = async e => {
+        e.stopPropagation();
         menu.classList.add('hidden');
         const mode = el.dataset.snap;
         const txt = extractTerminalText(entry.term, mode === 'visible');
@@ -1454,8 +1521,16 @@
     if (/^telnet:\/\//i.test(text)) { explicitProto = 'Telnet'; text = text.replace(/^telnet:\/\//i, ''); }
     else if (/^ssh:\/\//i.test(text)) { explicitProto = 'Ssh'; text = text.replace(/^ssh:\/\//i, ''); }
     else if (/^tcp:\/\//i.test(text)) { explicitProto = 'RawTcp'; text = text.replace(/^tcp:\/\//i, ''); }
+    else if (/^rdp:\/\//i.test(text)) { explicitProto = 'Rdp'; text = text.replace(/^rdp:\/\//i, ''); }
+    else if (/^https?:\/\//i.test(text)) { explicitProto = 'Web'; }
+    else if (/^web:\/\//i.test(text)) { explicitProto = 'Web'; text = text.replace(/^web:\/\//i, ''); }
     else if (/^telnet\s+/i.test(text)) { explicitProto = 'Telnet'; text = text.replace(/^telnet\s+/i, '').trim(); }
     else if (/^ssh\s+/i.test(text)) { explicitProto = 'Ssh'; text = text.replace(/^ssh\s+/i, '').trim(); }
+    else if (/^rdp\s+/i.test(text)) { explicitProto = 'Rdp'; text = text.replace(/^rdp\s+/i, '').trim(); }
+
+    if (explicitProto === 'Web' && /^https?:\/\//i.test(text)) {
+      return { explicitProto: 'Web', username: '', host: text, port: 0 };
+    }
 
     let username = '';
     if (text.includes('@')) {
@@ -1514,6 +1589,8 @@
     const options = [
       { proto: 'Telnet', label: 'Telnet', defPort: port || 23, match: '' },
       { proto: 'Ssh', label: 'SSH', defPort: port || 22, match: '' },
+      { proto: 'Rdp', label: 'RDP', defPort: port || 3389, match: 'Удалённый рабочий стол' },
+      { proto: 'Web', label: 'Web', defPort: port || 443, match: 'Открыть в браузере (HTTPS)' },
       { proto: 'RawTcp', label: 'Raw TCP', defPort: port || 80, match: '' }
     ];
 
@@ -1670,6 +1747,35 @@
     }
   }
 
+  let activeBmFlashId = null;
+  let activeBmFlashTimer = null;
+  let activeRecentFlashKey = null;
+  let activeRecentFlashTimer = null;
+
+  function triggerRecentFlash(key) {
+    activeRecentFlashKey = key;
+    clearTimeout(activeRecentFlashTimer);
+    activeRecentFlashTimer = setTimeout(() => {
+      activeRecentFlashKey = null;
+      document.querySelectorAll('.recent-card.bm-launch-glow').forEach(x => x.classList.remove('bm-launch-glow'));
+    }, 780);
+  }
+
+  function triggerBookmarkFlash(bmId) {
+    activeBmFlashId = bmId;
+    clearTimeout(activeBmFlashTimer);
+    const el = document.querySelector(`[data-bm-id="${CSS.escape(bmId)}"]`);
+    if (el) {
+      el.classList.remove('bm-launch-glow');
+      void el.offsetWidth;
+      el.classList.add('bm-launch-glow');
+    }
+    activeBmFlashTimer = setTimeout(() => {
+      activeBmFlashId = null;
+      document.querySelectorAll('.bm-launch-glow').forEach(x => x.classList.remove('bm-launch-glow'));
+    }, 780);
+  }
+
   function renderBookmarks() {
     const list = document.getElementById('bookmarks-list');
     const q = (document.getElementById('search-bookmarks').value || '').trim().toLowerCase();
@@ -1691,8 +1797,9 @@
     const renderItem = (b, groupName) => {
       const hasColor = !!(b.color && b.color.trim());
       const colorStyle = hasColor ? `border-left-color:${esc(b.color)};` : '';
+      const isFlashing = activeBmFlashId === b.id;
       return `
-      <div class="list-card ${hasColor ? 'has-color' : ''}" data-bm-id="${esc(b.id)}" data-bm-group="${esc(groupName || b.group || 'Общие')}" style="${colorStyle}" draggable="false">
+      <div class="list-card ${hasColor ? 'has-color' : ''} ${isFlashing ? 'bm-launch-glow' : ''}" data-bm-id="${esc(b.id)}" data-bm-group="${esc(groupName || b.group || 'Общие')}" style="${colorStyle}" draggable="false">
         <div class="list-card-top">
           <div class="list-card-title">
             ${canReorder ? `<span class="drag-handle" title="Потяните, чтобы изменить порядок или перенести в другую группу">⋮⋮</span>` : ''}
@@ -1720,11 +1827,7 @@
     `;
     };
 
-    if (pinned.length) {
-      html += `<div class="section-label">★ Закреплённые</div>` + pinned.map(b => renderItem(b, b.group)).join('');
-    }
-
-    // Build collapsible bookmark groups for non-pinned bookmarks
+    // Build collapsible bookmark groups for non-pinned bookmarks FIRST (so bmGroups is initialized before rendering pinned/drop-hint!)
     const bmGroups = [];
     const bmGroupMap = new Map();
     const ensureBmGroup = rawName => {
@@ -1748,6 +1851,12 @@
     }
     others.forEach(b => ensureBmGroup(b.group).items.push(b));
 
+    if (pinned.length) {
+      html += `<div class="section-label bm-pin-dropzone" data-bm-pin-zone="1" title="Перетащите сюда закладку из группы, чтобы вынести её наверх">★ Закреплённые</div>` + pinned.map(b => renderItem(b, b.group)).join('');
+    } else if (canReorder && bmGroups.length) {
+      html += `<div class="bm-unpin-drop-hint bm-pin-dropzone" data-bm-pin-zone="1">★ Перетащите сюда, чтобы вытащить из группы наверх</div>`;
+    }
+
     if (bmGroups.length) {
       html += bmGroups.map(g => {
         const isCollapsed = !q && collapsedSet.has(g.name);
@@ -1770,7 +1879,7 @@
                 ${isEmpty ? `<button class="mini-btn del" data-bmgrp-act="del" title="Удалить пустую группу">✕</button>` : ''}
               </div>
             </div>
-            <div class="macro-group-items">${itemsHtml}</div>
+            <div class="macro-group-collapse"><div class="macro-group-items">${itemsHtml}</div></div>
           </div>
         `;
       }).join('');
@@ -1788,18 +1897,22 @@
           <button class="section-clear-btn" id="btn-clear-recent" title="Очистить все недавние подключения">Очистить всё</button>
         </div>
       `;
-      html += state.recentHosts.slice(0, maxRecent).map((r, i) => `
-        <div class="list-card recent-card" data-recent-idx="${i}">
+      html += state.recentHosts.slice(0, maxRecent).map((r, i) => {
+        const rKey = `${r.protocol}|${r.host}|${r.port}`;
+        const isFlashing = activeRecentFlashKey === rKey;
+        return `
+        <div class="list-card recent-card ${isFlashing ? 'bm-launch-glow' : ''}" data-recent-idx="${i}">
           <div class="list-card-top">
             <div class="list-card-title" style="font-size:0.9rem;font-weight:500;">${esc(r.host)}:${r.port}</div>
-            <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
-              <span class="pill muted">${esc(r.protocol)}</span>
+            <span class="pill muted recent-proto-pill">${esc(r.protocol)}</span>
+            <div class="recent-actions">
               <button class="mini-btn recent-star-btn" data-recent-bm="${i}" title="Добавить в закладки">☆</button>
               <button class="mini-btn del recent-del-btn" data-recent-del="${i}" title="Удалить из недавних">✕</button>
             </div>
           </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
     }
 
     list.innerHTML = html;
@@ -1858,6 +1971,50 @@
       } catch (e) {
         toast(e.message, 'error');
       }
+    }
+
+    async function moveBookmarkToPinned(bmId) {
+      const bm = state.bookmarks.find(b => b.id === bmId);
+      if (!bm || bm.isPinned) return;
+      try {
+        const res = await rpc('saveBookmark', {
+          id: bm.id,
+          name: bm.name,
+          host: bm.host,
+          port: bm.port,
+          protocol: bm.protocol,
+          username: bm.username || '',
+          passwordChanged: false,
+          privateKeyPath: bm.privateKeyPath || '',
+          group: bm.group || 'Общие',
+          isPinned: true,
+          color: bm.color || '',
+          notes: bm.notes || '',
+          postLoginMacroId: bm.postLoginMacroId || '',
+          postLoginMacroDelayMs: bm.postLoginMacroDelayMs || 700,
+          serialBaudRate: bm.serialBaudRate || 115200
+        });
+        applyState(res);
+        toast(`Закладка «${bm.name}» вынесена из группы наверх`, 'info');
+      } catch (e) {
+        toast(e.message, 'error');
+      }
+    }
+
+    const pinZone = list.querySelector('[data-bm-pin-zone="1"]');
+    if (pinZone && canReorder) {
+      pinZone.addEventListener('dragover', e => {
+        if (!dragBmId) return;
+        e.preventDefault();
+        pinZone.classList.add('drag-over-folder');
+      });
+      pinZone.addEventListener('dragleave', () => pinZone.classList.remove('drag-over-folder'));
+      pinZone.addEventListener('drop', e => {
+        e.preventDefault();
+        pinZone.classList.remove('drag-over-folder');
+        if (!dragBmId) return;
+        moveBookmarkToPinned(dragBmId);
+      });
     }
 
     list.querySelectorAll('[data-bm-folder-header]').forEach(hdr => {
@@ -1980,9 +2137,13 @@
       const id = card.dataset.bmId;
       const targetBmGroup = card.dataset.bmGroup || 'Общие';
       const bm = state.bookmarks.find(b => b.id === id);
-      card.onclick = () => openConnection({ bookmarkId: id, protocol: bm.protocol, host: bm.host, port: bm.port }, 'tab');
+      card.onclick = () => {
+        triggerBookmarkFlash(id);
+        openConnection({ bookmarkId: id, protocol: bm.protocol, host: bm.host, port: bm.port }, 'tab');
+      };
       card.querySelector('[data-bm-act="split"]').onclick = e => {
         e.stopPropagation();
+        triggerBookmarkFlash(id);
         openConnection({ bookmarkId: id, protocol: bm.protocol, host: bm.host, port: bm.port }, 'split-h');
       };
       card.querySelector('[data-bm-act="edit"]').onclick = e => {
@@ -2037,12 +2198,15 @@
           if (!card.draggable) { e.preventDefault(); return; }
           dragBmId = id;
           card.classList.add('dragging');
+          list.classList.add('bm-dragging-active');
           e.dataTransfer.effectAllowed = 'move';
         });
         card.addEventListener('dragend', () => {
           dragBmId = null;
           card.draggable = false;
+          list.classList.remove('bm-dragging-active');
           list.querySelectorAll('.list-card').forEach(c => c.classList.remove('dragging', 'drag-over'));
+          list.querySelectorAll('.drag-over-folder').forEach(c => c.classList.remove('drag-over-folder'));
         });
         card.addEventListener('dragover', e => {
           if (!dragBmId || dragBmId === id) return;
@@ -2059,15 +2223,18 @@
           if (fromIdx >= 0 && toIdx >= 0) {
             const [moved] = state.bookmarks.splice(fromIdx, 1);
             const curGrp = (moved.group || 'Общие').trim() || 'Общие';
-            const grpChanged = !bm.isPinned && (curGrp !== targetBmGroup || moved.isPinned);
+            const targetPinned = !!bm.isPinned;
+            const grpChanged = targetPinned
+              ? !moved.isPinned
+              : (curGrp !== targetBmGroup || moved.isPinned);
             if (grpChanged) {
-              moved.group = targetBmGroup;
-              moved.isPinned = false;
+              moved.group = targetPinned ? (moved.group || 'Общие') : targetBmGroup;
+              moved.isPinned = targetPinned;
               try {
                 await rpc('saveBookmark', {
                   id: moved.id, name: moved.name, host: moved.host, port: moved.port, protocol: moved.protocol,
                   username: moved.username || '', passwordChanged: false, privateKeyPath: moved.privateKeyPath || '',
-                  group: targetBmGroup, isPinned: false, color: moved.color || '', notes: moved.notes || '',
+                  group: moved.group, isPinned: targetPinned, color: moved.color || '', notes: moved.notes || '',
                   postLoginMacroId: moved.postLoginMacroId || '', postLoginMacroDelayMs: moved.postLoginMacroDelayMs || 700,
                   serialBaudRate: moved.serialBaudRate || 115200
                 });
@@ -2112,7 +2279,11 @@
           profileId: getActiveProfileId()
         });
       };
-      card.onclick = () => openConnection({ protocol: r.protocol, host: r.host, port: r.port }, 'tab');
+      card.onclick = () => {
+        triggerRecentFlash(`${r.protocol}|${r.host}|${r.port}`);
+        card.classList.add('bm-launch-glow');
+        openConnection({ protocol: r.protocol, host: r.host, port: r.port }, 'tab');
+      };
       card.oncontextmenu = e => {
         e.preventDefault();
         e.stopPropagation();
@@ -2283,13 +2454,33 @@
     return names;
   }
 
+  let macroFilterMode = 'all'; // all | macros | snippets
+  const runningMacrosBySession = new Map(); // sessionId -> macroId
+  const justStoppedMacroAt = new Map();     // macroId -> timestamp ms
+
+  function isMacroRunningForSession(macroId, sessionIds) {
+    return sessionIds.some(sid => runningMacrosBySession.get(sid) === macroId);
+  }
+
+  function isMacroRunningAnywhere(macroId) {
+    for (const mid of runningMacrosBySession.values()) {
+      if (mid === macroId) return true;
+    }
+    return false;
+  }
+
   function renderMacros() {
     const list = document.getElementById('macros-list');
     const q = (document.getElementById('search-macros').value || '').trim().toLowerCase();
-    const filtered = state.macros.filter(m =>
-      matchesActiveProfile(m) &&
-      (!q || m.name.toLowerCase().includes(q) || (m.folder || '').toLowerCase().includes(q) || (m.description || '').toLowerCase().includes(q))
-    );
+    const profileMacros = state.macros.filter(m => matchesActiveProfile(m));
+    const snippetCount = profileMacros.filter(m => !!m.insertOnly).length;
+    if (snippetCount === 0 && macroFilterMode !== 'all') macroFilterMode = 'all';
+
+    const filtered = profileMacros.filter(m => {
+      if (macroFilterMode === 'snippets' && !m.insertOnly) return false;
+      if (macroFilterMode === 'macros' && m.insertOnly) return false;
+      return !q || m.name.toLowerCase().includes(q) || (m.folder || '').toLowerCase().includes(q) || (m.description || '').toLowerCase().includes(q);
+    });
 
     const explicitFolders = Array.isArray(state.settings.macroFolders) ? state.settings.macroFolders : [];
     const collapsedSet = new Set(Array.isArray(state.settings.collapsedMacroFolders) ? state.settings.collapsedMacroFolders : []);
@@ -2323,10 +2514,18 @@
       return;
     }
 
-    const canReorder = !q;
+    const canReorder = !q && macroFilterMode === 'all';
     const isDoubleClick = (state.settings.macroRunClickMode || 'single') === 'double';
 
-    list.innerHTML = groups.map(g => {
+    const filterBarHtml = snippetCount > 0 ? `
+      <div class="macro-filter-bar">
+        <button class="macro-filter-pill ${macroFilterMode === 'all' ? 'active' : ''}" data-mac-filter="all">Все (${profileMacros.length})</button>
+        <button class="macro-filter-pill ${macroFilterMode === 'macros' ? 'active' : ''}" data-mac-filter="macros">Макросы (${profileMacros.length - snippetCount})</button>
+        <button class="macro-filter-pill ${macroFilterMode === 'snippets' ? 'active' : ''}" data-mac-filter="snippets">📝 Сниппеты (${snippetCount})</button>
+      </div>
+    ` : '';
+
+    list.innerHTML = filterBarHtml + groups.map(g => {
       const isCollapsed = !q && collapsedSet.has(g.name);
       const isEmpty = g.items.length === 0;
       const itemsHtml = isEmpty
@@ -2334,18 +2533,26 @@
         : g.items.map(m => {
             const hasColor = !!(m.color && m.color.trim());
             const colorStyle = hasColor ? `border-left-color:${esc(m.color)};` : '';
+            const isSnippet = !!m.insertOnly;
+            const isRunningNow = isMacroRunningAnywhere(m.id);
             return `
-              <div class="list-card macro-card ${hasColor ? 'has-color' : ''}" data-mac-id="${esc(m.id)}" data-mac-folder="${esc(g.name)}" style="${colorStyle}" draggable="false">
+              <div class="list-card macro-card ${hasColor ? 'has-color' : ''} ${isSnippet ? 'is-snippet' : ''} ${isRunningNow ? 'macro-running' : ''}" data-mac-id="${esc(m.id)}" data-mac-folder="${esc(g.name)}" style="${colorStyle}" draggable="false">
                 <div class="list-card-top">
                   <div class="list-card-title">
                     ${canReorder ? `<span class="drag-handle" title="Потяните, чтобы изменить порядок или перенести в другую группу">⋮⋮</span>` : ''}
                     ${hasColor ? `<span class="color-dot" style="background:${esc(m.color)};"></span>` : ''}
-                    ${m.requireConfirmation ? `<span class="macro-danger-badge" title="Опасный макрос — запрашивает подтверждение перед запуском">⚠</span>` : ''}
+                    ${isSnippet ? `<span class="macro-snippet-badge" title="Сниппет — вставляет команду в терминал без нажатия Enter">📝</span>` : ''}
+                    ${m.requireConfirmation && !isSnippet ? `<span class="macro-danger-badge" title="Опасный макрос — запрашивает подтверждение перед запуском">⚠</span>` : ''}
                     <span style="overflow:hidden;text-overflow:ellipsis;">${esc(m.name)}</span>
                   </div>
                   <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                    ${m.clickMode === 'double' && !isDoubleClick ? `<span class="macro-hk-pill" title="Запуск этого макроса: двойной клик">2×</span>` : ''}
+                    ${m.clickMode === 'single' && isDoubleClick ? `<span class="macro-hk-pill" title="Запуск этого макроса: одинарный клик">1×</span>` : ''}
+                    ${!isSnippet && (m.repeatIntervalSec || 0) > 0 ? `<span class="macro-timer-badge" title="Повтор каждые ${m.repeatIntervalSec}с${(m.repeatDurationSec || 0) > 0 ? ' • ' + (Math.round((m.repeatDurationSec / 60) * 10) / 10) + ' мин' : ' • до Стоп'}">⏱ ${m.repeatIntervalSec}с</span>` : ''}
                     ${m.hotkey ? `<span class="macro-hk-pill">${esc(m.hotkey)}</span>` : ''}
                     <div class="list-card-actions">
+                      ${!isSnippet ? `<button class="mini-btn" data-mac-act="timer" title="Запустить по таймеру (интервал и длительность)…"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5"/><path d="M9 2h6"/><path d="M12 2v3"/></svg></button>` : ''}
+                      ${!isSnippet ? `<button class="mini-btn" data-mac-act="insert" title="Вставить в строку ввода без Enter (как сниппет)"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg></button>` : ''}
                       <button class="mini-btn" data-mac-act="edit" title="Редактировать">✎</button>
                       <button class="mini-btn del" data-mac-act="del" title="Удалить">✕</button>
                     </div>
@@ -2370,7 +2577,7 @@
               ${isEmpty ? `<button class="mini-btn del" data-grp-act="del" title="Удалить пустую группу">✕</button>` : ''}
             </div>
           </div>
-          <div class="macro-group-items">${itemsHtml}</div>
+          <div class="macro-group-collapse"><div class="macro-group-items">${itemsHtml}</div></div>
         </div>
       `;
     }).join('');
@@ -2536,21 +2743,65 @@
       }
     });
 
+    list.querySelectorAll('[data-mac-filter]').forEach(btn => {
+      btn.onclick = () => {
+        macroFilterMode = btn.dataset.macFilter || 'all';
+        renderMacros();
+      };
+    });
+
     // Macro cards click, edit, delete & drag-and-drop (reorder + cross-folder move)
     list.querySelectorAll('[data-mac-id]').forEach(card => {
       const id = card.dataset.macId;
       const targetFolder = card.dataset.macFolder || 'Общие';
       const macro = state.macros.find(m => m.id === id);
-      if (isDoubleClick) {
-        card.title = 'Двойной клик — выполнить макрос';
+      const isSnippet = !!(macro && macro.insertOnly);
+      const cardDoubleClick = (macro && (macro.clickMode === 'double' || macro.clickMode === 'single'))
+        ? (macro.clickMode === 'double')
+        : isDoubleClick;
+      const defaultTitle = cardDoubleClick
+        ? (isSnippet ? 'Двойной клик — вставить сниппет без Enter' : 'Двойной клик — выполнить макрос')
+        : (isSnippet ? 'Клик — вставить сниппет без Enter' : 'Клик — выполнить макрос');
+      card.dataset.defaultTitle = defaultTitle;
+      card.title = isMacroRunningAnywhere(id) ? 'Выполняется — нажмите, чтобы остановить' : defaultTitle;
+      if (cardDoubleClick) {
         card.onclick = () => {
+          const tab = getActiveTab();
+          const sids = tab ? (document.getElementById('chk-macro-broadcast').checked || tab.broadcast ? collectLeafIds(tab.tree) : [tab.activeSessionId].filter(Boolean)) : [];
+          if (isMacroRunningForSession(id, sids)) {
+            runMacroById(id);
+            return;
+          }
           list.querySelectorAll('.list-card').forEach(c => c.style.outline = '');
           card.style.outline = '1.5px solid var(--accent)';
         };
         card.ondblclick = () => runMacroById(id);
       } else {
-        card.title = 'Клик — выполнить макрос';
         card.onclick = () => runMacroById(id);
+      }
+      const timerBtn = card.querySelector('[data-mac-act="timer"]');
+      if (timerBtn) {
+        timerBtn.onclick = e => {
+          e.stopPropagation();
+          if (!macro) return;
+          window.AuraModals.openMacroTimerModal(appApi, macro, async (intervalSec, durationSec, saveDefault) => {
+            if (saveDefault) {
+              const updated = { ...macro, repeatIntervalSec: intervalSec, repeatDurationSec: durationSec };
+              try {
+                const res = await rpc('saveMacro', updated);
+                applyState(res);
+              } catch {}
+            }
+            runMacroById(id, false, { intervalSec, durationSec });
+          });
+        };
+      }
+      const insertBtn = card.querySelector('[data-mac-act="insert"]');
+      if (insertBtn) {
+        insertBtn.onclick = e => {
+          e.stopPropagation();
+          runMacroById(id, true);
+        };
       }
       card.querySelector('[data-mac-act="edit"]').onclick = e => {
         e.stopPropagation();
@@ -2736,8 +2987,12 @@
   }
 
   function syncSettingsUI() {
-    const qcEl = document.getElementById('qc-proto-mode');
-    if (qcEl) qcEl.value = state.settings.quickConnectMode || 'Ask';
+    const qcLabelEl = document.getElementById('qc-proto-label');
+    if (qcLabelEl) {
+      const curMode = state.settings.quickConnectMode || 'Ask';
+      const labels = { Ask: 'Спросить', Telnet: 'Telnet', Ssh: 'SSH', Rdp: 'RDP', Web: 'Web', RawTcp: 'Raw TCP' };
+      qcLabelEl.textContent = labels[curMode] || curMode;
+    }
     const ovSel = document.getElementById('themes-term-override');
     const ovColor = document.getElementById('themes-term-custom-color');
     if (ovSel) {
@@ -2764,7 +3019,7 @@
   }
 
   // ==================== MACRO EXECUTION & RECORDING ====================
-  function runMacroById(macroId) {
+  function runMacroById(macroId, forceInsertOnly = false, timerOverride = null) {
     const tab = getActiveTab();
     if (!tab || !tab.activeSessionId) {
       toast('Нет активной сессии для выполнения макроса.', 'warning');
@@ -2772,6 +3027,7 @@
     }
     const macro = state.macros.find(m => m.id === macroId);
     const active = state.sessions.get(tab.activeSessionId);
+    const isSnippet = forceInsertOnly || !!(macro && macro.insertOnly);
     /* [EXPERIMENTAL_ONU_PORTS] */
     let expVars = null;
     let onuPortLabel = '';
@@ -2787,19 +3043,44 @@
     const broadcastMacros = document.getElementById('chk-macro-broadcast').checked || tab.broadcast;
     const sessionIds = broadcastMacros ? collectLeafIds(tab.tree) : [tab.activeSessionId];
 
+    // If this macro is already running on the target session(s), clicking it stops it cleanly without re-sending!
+    if (!isSnippet && !timerOverride) {
+      const runningSids = sessionIds.filter(sid => runningMacrosBySession.get(sid) === macroId);
+      if (runningSids.length > 0) {
+        justStoppedMacroAt.set(macroId, Date.now());
+        runningSids.forEach(sid => {
+          runningMacrosBySession.delete(sid);
+          fire('cancelMacro', { sessionId: sid });
+        });
+        if (active) active.term.focus();
+        return;
+      }
+      if (Date.now() - (justStoppedMacroAt.get(macroId) || 0) < 450) {
+        return;
+      }
+    }
+
     const executeNow = () => {
-      rpc('runMacro', { macroId, sessionIds, variables: expVars }).catch(e => toast(e.message, 'error'));
+      const payload = { macroId, sessionIds, variables: expVars };
+      if (isSnippet) payload.insertOnly = true;
+      if (timerOverride && !isSnippet) {
+        payload.repeatIntervalSec = timerOverride.intervalSec;
+        payload.repeatDurationSec = timerOverride.durationSec;
+      }
+      rpc('runMacro', payload).catch(e => toast(e.message, 'error'));
       if (active) active.term.focus();
     };
 
-    if (macro && macro.requireConfirmation) {
+    if (macro && macro.requireConfirmation && !isSnippet) {
       const portInfo = onuPortLabel ? ` (порт ${onuPortLabel})` : '';
+      const effInt = timerOverride ? timerOverride.intervalSec : (macro.repeatIntervalSec || 0);
+      const timerInfo = effInt > 0 ? ` (таймер каждые ${effInt}с)` : '';
       const targetLabel = broadcastMacros && sessionIds.length > 1
         ? `во всех ${sessionIds.length} окнах вкладки`
         : `на «${active ? active.title : 'активной сессии'}»`;
       window.AuraModals.openConfirmModal(
         '⚠ Подтвердите запуск макроса',
-        `Выполнить опасный макрос «${macro.name}»${portInfo} ${targetLabel}?`,
+        `Выполнить опасный макрос «${macro.name}»${portInfo}${timerInfo} ${targetLabel}?`,
         '⚠ Выполнить',
         executeNow
       );
@@ -2980,12 +3261,12 @@
     ).slice(0, 12);
     if (macMatches.length) {
       groups.push({
-        label: 'Макросы',
+        label: 'Макросы и сниппеты',
         items: macMatches.map(m => ({
-          icon: m.requireConfirmation ? '⚠' : '▶',
+          icon: m.insertOnly ? '📝' : (m.requireConfirmation ? '⚠' : '▶'),
           color: m.color || '',
           title: m.name,
-          sub: m.folder || 'Общие',
+          sub: m.insertOnly ? `Сниппет · ${m.folder || 'Общие'}` : (m.folder || 'Общие'),
           run: () => runMacroById(m.id)
         }))
       });
@@ -2997,6 +3278,7 @@
       { icon: '>_', title: 'Открыть локальный Shell', sub: 'PowerShell / CMD', run: () => openConnection({ protocol: 'Local' }, 'tab') },
       { icon: '⚙', title: 'Настройки программы', sub: 'Ctrl+,', run: () => window.AuraModals.openSettingsModal(appApi, 'ui') },
       { icon: '📖', title: 'Справка и документация', sub: 'Подробное руководство по функциям AuraTerm', run: () => window.AuraModals.openSettingsModal(appApi, 'help') },
+      { icon: '🔍', title: 'Поиск по логам сессий', sub: 'Поиск текста, IP, MAC и ошибок в data/logs', run: () => window.AuraModals.openLogSearchModal(appApi) },
       { icon: '📤', title: 'Экспорт / Импорт данных и сброс', sub: 'Портативность', run: () => window.AuraModals.openSettingsModal(appApi, 'security') },
       { icon: '🎨', title: 'Создать свою тему (Конструктор)', sub: 'Темы', run: () => window.AuraModals.openThemeBuilderModal(appApi, null) },
       { icon: '◫', title: 'Разделить экран по вертикали (2 окна рядом)', sub: 'Макет', run: () => document.getElementById('btn-split-h')?.click() },
@@ -3106,7 +3388,8 @@
     menu.classList.remove('hidden');
 
     menu.querySelectorAll('.ctx-item').forEach(el => {
-      el.onclick = async () => {
+      el.onclick = async e => {
+        e.stopPropagation();
         menu.classList.add('hidden');
         const c = el.dataset.c;
         if (c === 'copy' && hasSel) {
@@ -3293,15 +3576,48 @@
       }
 
       if (msg.type === 'macroStatus') {
-        const { sessionId, running, message } = msg.payload;
+        const { sessionId, macroId, running, stepIndex, message } = msg.payload;
         const el = document.getElementById('status-macro');
+        const macCard = macroId ? document.querySelector(`.macro-card[data-mac-id="${CSS.escape(macroId)}"]`) : null;
+        if (window._macroStatusHideTimer) {
+          clearTimeout(window._macroStatusHideTimer);
+          window._macroStatusHideTimer = null;
+        }
         if (running) {
+          if (sessionId && macroId) runningMacrosBySession.set(sessionId, macroId);
           el.style.display = '';
-          el.innerHTML = `▶ ${esc(message)} <button class="mini-btn del" style="height:18px;width:auto;padding:0 5px;font-size:10px;" id="btn-stop-macro">Стоп</button>`;
-          document.getElementById('btn-stop-macro').onclick = () => fire('cancelMacro', { sessionId });
+          el.innerHTML = `${esc(message)} <button class="mini-btn del" style="height:18px;width:auto;padding:0 6px;font-size:10.5px;margin-left:4px;font-weight:600;" id="btn-stop-macro">■ Стоп</button>`;
+          document.getElementById('btn-stop-macro').onclick = () => {
+            if (macroId) justStoppedMacroAt.set(macroId, Date.now());
+            const toCancel = new Set([sessionId]);
+            runningMacrosBySession.forEach((mid, sid) => { if (mid === macroId) toCancel.add(sid); });
+            toCancel.forEach(sid => {
+              runningMacrosBySession.delete(sid);
+              fire('cancelMacro', { sessionId: sid });
+            });
+          };
+          if (macCard) {
+            macCard.classList.remove('macro-done-flash');
+            macCard.classList.add('macro-running');
+            macCard.title = 'Выполняется — нажмите, чтобы остановить';
+          }
         } else {
+          if (sessionId && runningMacrosBySession.get(sessionId) === macroId) {
+            runningMacrosBySession.delete(sessionId);
+          }
+          el.style.display = '';
           el.textContent = message;
-          setTimeout(() => { el.style.display = 'none'; }, 2400);
+          window._macroStatusHideTimer = setTimeout(() => { el.style.display = 'none'; }, 3000);
+          if (macCard && !isMacroRunningAnywhere(macroId)) {
+            macCard.classList.remove('macro-running');
+            if (macCard.dataset.defaultTitle) macCard.title = macCard.dataset.defaultTitle;
+            if (stepIndex !== -1) {
+              macCard.classList.remove('macro-done-flash');
+              void macCard.offsetWidth;
+              macCard.classList.add('macro-done-flash');
+              setTimeout(() => macCard.classList.remove('macro-done-flash'), 700);
+            }
+          }
         }
       }
     });
@@ -3452,13 +3768,75 @@
       }
     });
 
-    // Quick Connect bar
-    const qcMode = document.getElementById('qc-proto-mode');
-    qcMode.onchange = () => {
-      state.settings.quickConnectMode = qcMode.value;
-      saveSettingsDebounced();
-      toast(`Протокол быстрого входа: ${qcMode.options[qcMode.selectedIndex].text}`, 'info');
-    };
+    // Quick Connect bar — themed custom protocol dropdown
+    const qcModeBtn = document.getElementById('qc-proto-mode');
+    const qcProtoMenu = document.getElementById('qc-proto-menu');
+    const QC_PROTO_OPTIONS = [
+      { value: 'Ask', label: 'Спросить', sub: 'Выбор протокола после Enter', icon: '❓' },
+      { value: 'Telnet', label: 'Telnet', sub: 'Порт 23 по умолчанию', icon: '⚡' },
+      { value: 'Ssh', label: 'SSH', sub: 'Порт 22 + SFTP и мониторинг', icon: '🔒' },
+      { value: 'Rdp', label: 'RDP', sub: 'Удалённый рабочий стол (:3389)', icon: '🖥' },
+      { value: 'Web', label: 'Web (HTTP/S)', sub: 'Открыть веб-админку в браузере', icon: '🌐' },
+      { value: 'RawTcp', label: 'Raw TCP', sub: 'Прямой TCP-сокет', icon: '🔌' }
+    ];
+
+    function closeQcProtoMenu() {
+      if (qcProtoMenu) qcProtoMenu.style.display = 'none';
+      if (qcModeBtn) qcModeBtn.classList.remove('open');
+    }
+
+    function openQcProtoMenu() {
+      if (!qcModeBtn || !qcProtoMenu) return;
+      hideAskPopover();
+      const cur = state.settings.quickConnectMode || 'Ask';
+      qcProtoMenu.innerHTML = QC_PROTO_OPTIONS.map(opt => `
+        <button type="button" class="qc-proto-item ${opt.value === cur ? 'active' : ''}" data-qc-val="${opt.value}">
+          <span class="qc-proto-item-ico">${opt.icon}</span>
+          <span class="qc-proto-item-body">
+            <span class="qc-proto-item-name">${opt.label}</span>
+            <span class="qc-proto-item-sub">${opt.sub}</span>
+          </span>
+          ${opt.value === cur ? '<span class="qc-proto-item-chk">✓</span>' : ''}
+        </button>
+      `).join('');
+
+      const rect = qcModeBtn.getBoundingClientRect();
+      const scale = parseFloat(state.settings.uiScale) || 1;
+      qcProtoMenu.style.left = Math.round(rect.left / scale) + 'px';
+      qcProtoMenu.style.top = Math.round((rect.bottom + 6) / scale) + 'px';
+      qcProtoMenu.style.display = '';
+      qcModeBtn.classList.add('open');
+
+      qcProtoMenu.querySelectorAll('[data-qc-val]').forEach(btn => {
+        btn.onclick = e => {
+          e.stopPropagation();
+          const val = btn.dataset.qcVal;
+          const opt = QC_PROTO_OPTIONS.find(o => o.value === val);
+          state.settings.quickConnectMode = val;
+          const lbl = document.getElementById('qc-proto-label');
+          if (lbl && opt) lbl.textContent = opt.label;
+          closeQcProtoMenu();
+          saveSettingsDebounced();
+          toast(`Протокол быстрого входа: ${opt ? opt.label : val}`, 'info');
+        };
+      });
+    }
+
+    if (qcModeBtn) {
+      qcModeBtn.onclick = e => {
+        e.stopPropagation();
+        if (qcProtoMenu && qcProtoMenu.style.display !== 'none') closeQcProtoMenu();
+        else openQcProtoMenu();
+      };
+    }
+    document.addEventListener('click', e => {
+      if (qcProtoMenu && qcProtoMenu.style.display !== 'none' && !qcProtoMenu.contains(e.target) && e.target !== qcModeBtn) {
+        closeQcProtoMenu();
+      }
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && qcProtoMenu && qcProtoMenu.style.display !== 'none') closeQcProtoMenu();
+    });
 
     const qcInput = document.getElementById('qc-input');
     document.getElementById('qc-go-btn').onclick = triggerQuickConnect;
@@ -4132,6 +4510,47 @@
     return changed ? parts.join('') : chunk;
   }
 
+  let bootCompleted = false;
+  let saveTabsTimer = null;
+
+  function buildOpenTabsSnapshot() {
+    const out = [];
+    for (const tab of state.tabs) {
+      if (out.length >= 12) break;
+      const sid = tab.activeSessionId || collectLeafIds(tab.tree)[0];
+      const entry = sid ? state.sessions.get(sid) : null;
+      if (!entry || !entry.req) continue;
+      const r = entry.req;
+      out.push({
+        protocol: r.protocol || 'Local',
+        host: r.host || '',
+        port: r.port || 0,
+        bookmarkId: r.bookmarkId || null,
+        shellCommand: r.shellCommand || null,
+        username: r.username || null,
+        serialBaudRate: r.serialBaudRate || 115200
+      });
+    }
+    return out;
+  }
+
+  function snapshotOpenTabs() {
+    if (state.isDetachedWindow) return;
+    if (!state.settings.restoreSessionOnStart) return;
+    const snap = buildOpenTabsSnapshot();
+    state.settings.savedTabs = snap;
+    try { localStorage.setItem('auraterm_saved_tabs', JSON.stringify(snap)); } catch {}
+    saveSettingsDebounced();
+  }
+
+  function scheduleSaveOpenTabs() {
+    if (!bootCompleted || state.isDetachedWindow || !state.settings.restoreSessionOnStart) return;
+    clearTimeout(saveTabsTimer);
+    saveTabsTimer = setTimeout(snapshotOpenTabs, 350);
+  }
+
+  appApi.snapshotOpenTabs = snapshotOpenTabs;
+
   // ==================== BOOTSTRAP ====================
   async function boot() {
     setupBridgeListener();
@@ -4152,16 +4571,49 @@
       // Signal WPF host immediately so the native startup splash reveals the ready UI without waiting for shell spawn
       fire('windowAction', { command: 'uiReady' });
       if (!res.locked && state.tabs.length === 0) {
-        const initReq = (res.initialConnect && res.initialConnect.protocol)
-          ? res.initialConnect
-          : { protocol: 'Local' };
-        openConnection(initReq, 'tab').then(() => setTimeout(fitAllVisible, 60)).catch(() => {});
+        const hasExplicitInit = !!(res.initialConnect && res.initialConnect.protocol);
+        let restored = false;
+        if (!hasExplicitInit && !res.isDetachedWindow && state.settings.restoreSessionOnStart) {
+          let saved = Array.isArray(state.settings.savedTabs) ? state.settings.savedTabs : [];
+          if (!saved.length) {
+            try {
+              const raw = localStorage.getItem('auraterm_saved_tabs');
+              if (raw) {
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed)) saved = parsed;
+              }
+            } catch {}
+          }
+          const toRestore = saved.filter(t => t && t.protocol).slice(0, 10);
+          if (toRestore.length > 0) {
+            restored = true;
+            (async () => {
+              for (const tabReq of toRestore) {
+                try { await openConnection(tabReq, 'tab'); } catch {}
+              }
+              bootCompleted = true;
+              setTimeout(fitAllVisible, 80);
+            })();
+          }
+        }
+        if (!restored) {
+          const initReq = hasExplicitInit ? res.initialConnect : { protocol: 'Local' };
+          openConnection(initReq, 'tab').then(() => {
+            bootCompleted = true;
+            setTimeout(fitAllVisible, 60);
+          }).catch(() => { bootCompleted = true; });
+        }
       } else {
+        bootCompleted = true;
         setTimeout(fitAllVisible, 60);
       }
     } catch (e) {
+      bootCompleted = true;
       fire('windowAction', { command: 'uiReady' });
-      toast('Запуск в автономном режиме предпросмотра', 'warning');
+      const msg = (window.chrome && window.chrome.webview)
+        ? ('Ошибка инициализации UI: ' + (e && e.message ? e.message : e))
+        : 'Запуск в автономном режиме предпросмотра';
+      toast(msg, 'warning');
     }
   }
 

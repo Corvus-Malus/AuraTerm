@@ -40,6 +40,10 @@ public class MacroDefinition
     public string Hotkey { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public bool RequireConfirmation { get; set; } = false;
+    public bool InsertOnly { get; set; } = false;
+    public string ClickMode { get; set; } = string.Empty; // "" = global, "single", "double"
+    public int RepeatIntervalSec { get; set; } = 0;
+    public int RepeatDurationSec { get; set; } = 0;
     public string ProfileId { get; set; } = string.Empty;
     public List<MacroStep> Steps { get; set; } = new();
 }
