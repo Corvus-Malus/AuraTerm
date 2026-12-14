@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AuraTerm</title>
   <link rel="stylesheet" href="vendor/xterm.css" />
-  <link rel="stylesheet" href="styles.css?v=20261214j" />
+  <link rel="stylesheet" href="styles.css?v=20261214zl" />
 </head>
 <body>
   <div id="app">
@@ -17,6 +17,13 @@
       <div class="brand" id="drag-brand">
         <div class="brand-logo">&gt;_</div>
         <span>AuraTerm</span>
+      </div>
+
+      <!-- Live session title shown ONLY in detached window's single bar -->
+      <div class="detached-session-info" id="detached-session-info">
+        <span class="status-dot connected" id="det-status-dot"></span>
+        <span class="pill" id="det-proto-pill">LOCAL</span>
+        <span class="det-sess-title" id="det-sess-title">Терминал</span>
       </div>
 
       <!-- Quick Connect Address Bar -->
@@ -60,8 +67,44 @@
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
           <span>Вещание</span>
         </button>
+        <button class="icon-btn" id="btn-topmost" title="Поверх всех окон (Stay on top)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-fullscreen" title="Полный экран на весь монитор (F11)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
         <button class="icon-btn" id="btn-open-settings" title="Настройки программы (Ctrl+,)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+
+      <!-- Inline compact controls shown ONLY inside detached window's single titlebar -->
+      <div class="detached-inline-tools" id="detached-inline-tools">
+        <button class="icon-btn det-ico-btn" id="det-find-btn" title="Поиск по выводу (Ctrl+F)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        </button>
+        <button class="icon-btn det-ico-btn" id="det-reconn-btn" title="Переподключить сессию">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+        </button>
+        <span class="det-tb-sep"></span>
+        <button class="icon-btn det-ico-btn" id="det-fs-btn" title="Полный экран (F11)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+        <button class="icon-btn det-ico-btn" id="det-top-btn" title="Поверх всех окон (Stay on top)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+        </button>
+        <button class="icon-btn det-ico-btn" id="det-dup-btn" title="Дублировать в отдельном окне">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <span class="det-tb-sep"></span>
+        <button class="icon-btn det-ico-btn" id="det-font-dec" title="Уменьшить шрифт">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </button>
+        <button class="icon-btn det-ico-btn" id="det-font-inc" title="Увеличить шрифт">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+        </button>
+        <button class="icon-btn det-ico-btn" id="det-save-btn" title="Сохранить вывод терминала в файл">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
         </button>
       </div>
 
@@ -77,6 +120,31 @@
         </button>
       </div>
     </header>
+
+    <!-- FULLSCREEN HOVER-REVEAL TOP BAR (active only in F11 fullscreen) -->
+    <div id="fs-hover-zone" class="fs-hover-zone"></div>
+    <div id="fs-topbar" class="fs-topbar">
+      <button class="det-tb-btn active" id="fs-exit-btn" title="Выйти из полного экрана (F11)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        <span>Выйти (F11)</span>
+      </button>
+      <button class="det-tb-btn" id="fs-top-btn" title="Поверх всех окон">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"/><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"/></svg>
+        <span>Поверх окон</span>
+      </button>
+      <span class="det-tb-sep"></span>
+      <button class="det-tb-btn" id="fs-font-dec" title="Уменьшить шрифт">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+      </button>
+      <button class="det-tb-btn" id="fs-font-inc" title="Увеличить шрифт">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+      </button>
+      <button class="det-tb-btn" id="fs-save-btn" title="Сохранить вывод терминала">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+      </button>
+      <span class="det-tb-sep"></span>
+      <div id="fs-tabs-wrap" class="fs-tabs-wrap"></div>
+    </div>
 
     <!-- MAIN BODY -->
     <div class="main-body" id="main-body">
@@ -136,6 +204,7 @@
               <select id="tester-proto" style="height:28px;font-size:11.5px;padding:0 6px;">
                 <option value="Telnet">Telnet</option>
                 <option value="Ssh">SSH</option>
+                <option value="Rdp">RDP</option>
               </select>
             </div>
             <div id="tester-result" class="subnet-tester-result">Введите IP, чтобы увидеть какое правило сработает.</div>
@@ -334,22 +403,22 @@
           </button>
           <div class="profile-dropdown" id="profile-dropdown" style="display:none;"></div>
         </div>
-        <button class="status-toggle-btn" id="btn-compact-toggle" title="Переключить компактный режим (сжимает шапку, панели и карточки)">⊟ Компакт</button>
-        <button class="status-toggle-btn" id="btn-tunnels-status" title="Менеджер SSH-туннелей (Local -L / Remote -R / SOCKS5 -D)">🚇 Туннели</button>
+        <button class="status-toggle-btn" id="btn-compact-toggle" data-ico="⊟" title="Переключить компактный режим (сжимает шапку, панели и карточки)">⊟ Компакт</button>
+        <button class="status-toggle-btn" id="btn-tunnels-status" data-ico="🚇" title="Менеджер SSH-туннелей (Local -L / Remote -R / SOCKS5 -D)">🚇 Туннели</button>
         <div class="tools-menu-wrap" style="position:relative;">
-          <button class="status-toggle-btn" id="btn-tools-status" title="Инструменты: Командная строка, TFTP/HTTP сервер, SSH-ключи, Триггеры, Config Diff">🛠 Инструменты</button>
+          <button class="status-toggle-btn" id="btn-tools-status" data-ico="🛠" title="Инструменты: Командная строка, TFTP/HTTP сервер, SSH-ключи, Триггеры, Config Diff">🛠 Инструменты</button>
           <div class="tools-dropdown" id="tools-dropdown" style="display:none;"></div>
         </div>
+        <button class="status-toggle-btn" id="btn-monitor-status" data-ico="📊" style="display:none;" title="Показать и включить мониторинг SSH-сервера">📊 Монитор</button>
         <span class="status-pill" id="status-session">Готов к работе</span>
         <span class="status-pill" id="status-macro" style="display:none;color:var(--accent);"></span>
         <span class="status-pill" id="status-recording" style="display:none;color:var(--danger);font-weight:600;">● Идёт запись макроса...</span>
       </div>
-      <div class="status-group">
+      <div class="status-group status-group-right">
         <span class="status-pill" id="status-dims">—</span>
-        <span class="status-pill">UTF-8</span>
-        <span class="status-pill" style="color:var(--success);">● Портативный режим</span>
-        <span class="status-pill" id="btn-help-status" style="cursor:pointer;color:var(--accent);font-weight:500;" title="Справка и документация по функциям AuraTerm">📖 Справка</span>
-        <span class="status-pill" id="btn-about-status" style="cursor:pointer;color:var(--text-muted);" title="О программе">ⓘ О программе</span>
+        <span class="status-pill" id="btn-update-status" style="display:none;cursor:pointer;color:var(--success);font-weight:600;" title="Доступна новая версия AuraTerm на GitHub"></span>
+        <span class="status-pill" id="btn-help-status" data-ico="📖" style="cursor:pointer;color:var(--accent);font-weight:500;" title="Справка и документация по функциям AuraTerm">📖 Справка</span>
+        <span class="status-pill" id="btn-about-status" data-ico="ⓘ" style="cursor:pointer;color:var(--text-muted);" title="О программе">ⓘ О программе</span>
       </div>
     </footer>
   </div>
@@ -402,14 +471,14 @@
   <script src="vendor/addon-fit.min.js"></script>
   <script src="vendor/addon-search.min.js"></script>
   <script src="vendor/addon-web-links.min.js"></script>
-  <script src="i18n.js?v=20261214i"></script>
+  <script src="i18n.js?v=20261214zg"></script>
   <script src="themes.js"></script>
   <script src="help_docs.js?v=20261214c"></script>
-  <script src="modals.js?v=20261214k"></script>
-  <script src="pro_tools.js?v=20261214k"></script>
-  <script src="sftp_monitor.js"></script>
+  <script src="modals.js?v=20261214zf"></script>
+  <script src="pro_tools.js?v=20261214zg"></script>
+  <script src="sftp_monitor.js?v=20261214zg"></script>
   <!-- [EXPERIMENTAL_ONU_PORTS] Remove this line to disable/remove ONU module -->
-  <script src="exp_onu_ports.js"></script>
-  <script src="app.js?v=20261214i"></script>
+  <script src="exp_onu_ports.js?v=20261214zn"></script>
+  <script src="app.js?v=20261214zd"></script>
 </body>
 </html>

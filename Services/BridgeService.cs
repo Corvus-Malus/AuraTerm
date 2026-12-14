@@ -25,6 +25,9 @@ public class BridgeService
     private readonly SshTunnelService _tunnels;
     private readonly FileServerService _fileServer;
     private readonly SshKeyService _sshKeys;
+    private readonly CompetitorImportService _competitorImport;
+    private readonly UpdateCheckerService _updateChecker;
+    private readonly NetworkDiagnosticsService _netDiag;
     private readonly Action<string> _postJson;
     private readonly Action<string> _windowAction;
     private readonly Action<string, double?, double?>? _detachWindowAction;
@@ -56,6 +59,9 @@ public class BridgeService
         _tunnels = tunnels;
         _fileServer = fileServer;
         _sshKeys = sshKeys;
+        _competitorImport = new CompetitorImportService(storage);
+        _updateChecker = new UpdateCheckerService();
+        _netDiag = new NetworkDiagnosticsService();
         _postJson = postJson;
         _windowAction = windowAction;
         _detachWindowAction = detachWindowAction;
@@ -80,6 +86,24 @@ public class BridgeService
             });
         };
 
+        _sessions.SessionInlinePostLoginMacroRequested += (session, steps, delayMs, label) =>
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(delayMs);
+                if (session.IsConnected && steps.Count > 0)
+                {
+                    var inlineMacro = new MacroDefinition
+                    {
+                        Id = "__inline__",
+                        Name = string.IsNullOrWhiteSpace(label) ? "Кастомный макрос" : $"Макрос ({label})",
+                        Steps = steps
+                    };
+                    await _macroRunner.RunMacroDefinitionAsync(inlineMacro, session);
+                }
+            });
+        };
+
         _macroRunner.MacroProgress += (sessionId, macroId, running, stepIndex, message) =>
             Emit("macroStatus", new { sessionId, macroId, running, stepIndex, message });
 
@@ -88,6 +112,9 @@ public class BridgeService
 
         _fileServer.StatusChanged += status =>
             Emit("fileServerStatus", status);
+
+        _netDiag.DiagnosticEvent += ev =>
+            Emit("netDiagEvent", ev);
     }
 
     public async Task HandleMessageAsync(string rawJson, List<string>? droppedFilePaths = null)
@@ -137,8 +164,20 @@ public class BridgeService
                 "sshKeyDelete" => HandleSshKeyDelete(payload),
                 "sshKeyDeploy" => await HandleSshKeyDeployAsync(payload),
                 "sshKeyOpenFolder" => HandleSshKeyOpenFolder(),
+                "detectCompetitorSources" => _competitorImport.DetectSources(),
+                "importCompetitor" => HandleImportCompetitor(payload),
+                "checkForUpdates" => await _updateChecker.CheckAsync(),
+                "pickFolder" => HandlePickFolder(payload),
+                "netDiagGetSubnets" => _netDiag.GetLocalSubnets(),
+                "netDiagScanSubnet" => HandleNetDiagScanSubnet(payload),
+                "netDiagScanPorts" => HandleNetDiagScanPorts(payload),
+                "netDiagStop" => _netDiag.CancelActiveScan(),
+                "netDiagWol" => HandleNetDiagWol(payload),
+                "netDiagLocalPorts" => _netDiag.GetLocalOpenPorts(),
                 "registerUriProtocol" => HandleRegisterUriProtocol(),
                 "unregisterUriProtocol" => HandleUnregisterUriProtocol(),
+                "registerExplorerMenu" => HandleRegisterExplorerMenu(),
+                "unregisterExplorerMenu" => HandleUnregisterExplorerMenu(),
                 "openExtensionFolder" => HandleOpenExtensionFolder(),
                 "saveBookmark" => HandleSaveBookmark(payload),
                 "deleteBookmark" => HandleDeleteBookmark(payload),
@@ -221,6 +260,7 @@ public class BridgeService
         return new
         {
             locked = false,
+            appVersion = UpdateCheckerService.GetCurrentVersion(),
             settings = _storage.Data.Settings,
             bookmarks = _storage.Data.Bookmarks.Select(b => new
             {
@@ -238,8 +278,12 @@ public class BridgeService
                 b.Notes,
                 b.PostLoginMacroId,
                 b.PostLoginMacroDelayMs,
+                b.InlinePostLoginMacroSteps,
                 b.JumpHostBookmarkId,
                 b.AutoReconnectMode,
+                b.ShellCommand,
+                b.WorkingDirectory,
+                b.StartupCommands,
                 b.SerialBaudRate,
                 b.SerialDataBits,
                 b.SerialParity,
@@ -273,6 +317,7 @@ public class BridgeService
             availableShells = DetectAvailableShells(),
             dataDirectory = _storage.DataDirectory,
             protocolRegistered = UriProtocolService.IsProtocolRegistered(),
+            explorerMenuRegistered = UriProtocolService.IsExplorerContextMenuRegistered(),
             isDetachedWindow = !string.IsNullOrWhiteSpace(_initialConnectJson),
             initialUri = string.IsNullOrWhiteSpace(_initialUri) ? null : UriProtocolService.ParseUri(_initialUri),
             initialConnect = string.IsNullOrWhiteSpace(_initialConnectJson)
@@ -330,13 +375,37 @@ public class BridgeService
             list.Add(new { id = "git-bash", name = "Git Bash", badge = "GIT", color = "#F2994A", command = $"\"{gitBash}\" --login -i" });
         }
 
-        // 4. WSL (Default / Bash / Zsh)
+        // 4. WSL (Default / Bash / Zsh + installed distros from HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss)
         var wslExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "wsl.exe");
         if (File.Exists(wslExe))
         {
             list.Add(new { id = "wsl", name = "WSL (Default)", badge = "WSL", color = "#34C77B", command = "wsl.exe" });
             list.Add(new { id = "wsl-bash", name = "Bash Shell (WSL)", badge = "BASH", color = "#30D158", command = "wsl.exe -e bash" });
             list.Add(new { id = "wsl-zsh", name = "Zsh Shell (WSL)", badge = "ZSH", color = "#B47CFF", command = "wsl.exe -e zsh" });
+            try
+            {
+                using var lxss = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Lxss");
+                if (lxss != null)
+                {
+                    foreach (var subName in lxss.GetSubKeyNames())
+                    {
+                        using var sub = lxss.OpenSubKey(subName);
+                        var distro = sub?.GetValue("DistributionName") as string;
+                        if (!string.IsNullOrWhiteSpace(distro) && !distro.StartsWith("docker-desktop", StringComparison.OrdinalIgnoreCase))
+                        {
+                            list.Add(new
+                            {
+                                id = $"wsl-distro-{distro.ToLowerInvariant()}",
+                                name = $"WSL · {distro}",
+                                badge = "WSL",
+                                color = "#34C77B",
+                                command = $"wsl.exe -d \"{distro}\""
+                            });
+                        }
+                    }
+                }
+            }
+            catch { }
         }
 
         return list;
@@ -901,9 +970,29 @@ public class BridgeService
         bm.Notes = payload.TryGetProperty("notes", out var nEl) ? (nEl.GetString() ?? "") : "";
         bm.PostLoginMacroId = payload.TryGetProperty("postLoginMacroId", out var pmEl) ? (pmEl.GetString() ?? "") : "";
         bm.PostLoginMacroDelayMs = payload.TryGetProperty("postLoginMacroDelayMs", out var pdEl) && pdEl.TryGetInt32(out int pd) ? pd : 700;
+        if (payload.TryGetProperty("inlinePostLoginMacroSteps", out var isEl) && isEl.ValueKind == JsonValueKind.Array)
+        {
+            try
+            {
+                bm.InlinePostLoginMacroSteps = JsonSerializer.Deserialize<List<MacroStep>>(isEl.GetRawText(), JsonOptions) ?? new();
+            }
+            catch { bm.InlinePostLoginMacroSteps = new(); }
+        }
+        else if (bm.PostLoginMacroId != "__inline__")
+        {
+            // Keep existing inline steps only if not explicitly cleared
+        }
         bm.JumpHostBookmarkId = payload.TryGetProperty("jumpHostBookmarkId", out var jhEl) ? (jhEl.GetString() ?? "") : "";
         if (bm.JumpHostBookmarkId == bm.Id) bm.JumpHostBookmarkId = "";
         bm.AutoReconnectMode = payload.TryGetProperty("autoReconnectMode", out var arEl) ? (arEl.GetString() ?? "") : "";
+        bm.ShellCommand = payload.TryGetProperty("shellCommand", out var scEl) ? (scEl.GetString() ?? "").Trim() : "";
+        bm.WorkingDirectory = payload.TryGetProperty("workingDirectory", out var wdEl) ? (wdEl.GetString() ?? "").Trim() : "";
+        bm.StartupCommands = payload.TryGetProperty("startupCommands", out var stEl) ? (stEl.GetString() ?? "") : "";
+        if (bm.Protocol == ProtocolType.Local && string.IsNullOrWhiteSpace(bm.Host))
+        {
+            bm.Host = !string.IsNullOrWhiteSpace(bm.ShellCommand) ? bm.ShellCommand : "powershell.exe";
+            bm.Port = 0;
+        }
         if (payload.TryGetProperty("profileId", out var bmProfEl))
             bm.ProfileId = bmProfEl.GetString() ?? "";
         else if (isNew && string.IsNullOrEmpty(bm.ProfileId))
@@ -1387,6 +1476,25 @@ public class BridgeService
         {
             int effectivePort = port > 0 ? port : 3389;
             string addr = effectivePort == 3389 ? host : $"{host}:{effectivePort}";
+            string credSource = string.IsNullOrWhiteSpace(username) ? "None" : "Manual";
+            string? ruleName = null;
+
+            if (string.IsNullOrWhiteSpace(username))
+            {
+                var resolved = _resolver.Resolve(new ConnectRequest
+                {
+                    BookmarkId = req.BookmarkId,
+                    Protocol = ProtocolType.Rdp,
+                    Host = host,
+                    Port = effectivePort
+                });
+                if (!string.IsNullOrWhiteSpace(resolved.Username))
+                {
+                    username = resolved.Username.Trim();
+                    credSource = resolved.Source;
+                    ruleName = resolved.RuleName;
+                }
+            }
 
             if (!string.IsNullOrWhiteSpace(username))
             {
@@ -1404,7 +1512,16 @@ public class BridgeService
             }
 
             _storage.RecordRecentHost(host, effectivePort, ProtocolType.Rdp);
-            return new { launched = true, protocol = "Rdp", target = addr, recentHosts = _storage.Data.RecentHosts };
+            return new
+            {
+                launched = true,
+                protocol = "Rdp",
+                target = addr,
+                username,
+                credSource,
+                ruleName,
+                recentHosts = _storage.Data.RecentHosts
+            };
         }
 
         if (req.Protocol == ProtocolType.Web)
@@ -1658,8 +1775,8 @@ public class BridgeService
     private object HandleDetachTab(JsonElement payload)
     {
         string reqJson = payload.TryGetProperty("connectRequest", out var reqEl) ? reqEl.GetRawText() : "{}";
-        double? ox = payload.TryGetProperty("offsetX", out var xEl) && xEl.TryGetDouble(out var xv) ? xv : null;
-        double? oy = payload.TryGetProperty("offsetY", out var yEl) && yEl.TryGetDouble(out var yv) ? yv : null;
+        double? ox = payload.TryGetProperty("offsetX", out var xEl) && xEl.ValueKind == JsonValueKind.Number && xEl.TryGetDouble(out var xv) ? xv : null;
+        double? oy = payload.TryGetProperty("offsetY", out var yEl) && yEl.ValueKind == JsonValueKind.Number && yEl.TryGetDouble(out var yv) ? yv : null;
         _detachWindowAction?.Invoke(reqJson, ox, oy);
         return new { detached = true };
     }
@@ -1686,6 +1803,18 @@ public class BridgeService
     private object HandleUnregisterUriProtocol()
     {
         UriProtocolService.UnregisterProtocol();
+        return new { registered = false };
+    }
+
+    private object HandleRegisterExplorerMenu()
+    {
+        var exe = UriProtocolService.RegisterExplorerContextMenu();
+        return new { registered = true, exePath = exe };
+    }
+
+    private object HandleUnregisterExplorerMenu()
+    {
+        UriProtocolService.UnregisterExplorerContextMenu();
         return new { registered = false };
     }
 
@@ -1725,14 +1854,16 @@ public class BridgeService
         int port = payload.TryGetProperty("port", out var pEl) && pEl.TryGetInt32(out int p) ? p : 69;
         bool allowUpload = !payload.TryGetProperty("allowUpload", out var uEl) || uEl.GetBoolean();
         string? rootDir = payload.TryGetProperty("rootDirectory", out var rEl) ? rEl.GetString() : null;
-        return _fileServer.StartTftp(port, allowUpload, rootDir);
+        int autoStopSec = payload.TryGetProperty("autoStopSeconds", out var asEl) && asEl.TryGetInt32(out int sec) ? sec : 0;
+        return _fileServer.StartTftp(port, allowUpload, rootDir, autoStopSec);
     }
 
     private object HandleFileServerStartHttp(JsonElement payload)
     {
         int port = payload.TryGetProperty("port", out var pEl) && pEl.TryGetInt32(out int p) ? p : 8080;
         string? rootDir = payload.TryGetProperty("rootDirectory", out var rEl) ? rEl.GetString() : null;
-        return _fileServer.StartHttp(port, rootDir);
+        int autoStopSec = payload.TryGetProperty("autoStopSeconds", out var asEl) && asEl.TryGetInt32(out int sec) ? sec : 0;
+        return _fileServer.StartHttp(port, rootDir, autoStopSec);
     }
 
     private object HandleFileServerPickRoot()
@@ -1810,6 +1941,125 @@ public class BridgeService
             UseShellExecute = true
         });
         return new { opened = true, path = _sshKeys.PortableKeysDirectory };
+    }
+
+    private object HandleImportCompetitor(JsonElement payload)
+    {
+        string source = payload.TryGetProperty("source", out var sEl) ? (sEl.GetString() ?? "").Trim().ToLowerInvariant() : "";
+        string profileId = payload.TryGetProperty("profileId", out var pEl) ? (pEl.GetString() ?? "default") : (_storage.Data.Settings.ActiveProfileId ?? "default");
+        bool pickCustomFile = payload.TryGetProperty("pickFile", out var pfEl) && pfEl.GetBoolean();
+
+        ImportSummary summary;
+        if (source == "putty")
+        {
+            summary = _competitorImport.ImportPutty(profileId);
+        }
+        else if (source == "openssh")
+        {
+            string? filePath = null;
+            if (pickCustomFile)
+            {
+                filePath = PickSingleFile("Выберите файл SSH config", "SSH config|config;*.conf;*.txt|*.*|*.*");
+                if (string.IsNullOrEmpty(filePath)) return new { cancelled = true };
+            }
+            summary = _competitorImport.ImportOpenSsh(filePath, profileId);
+        }
+        else if (source == "mobaxterm")
+        {
+            string? filePath = PickSingleFile("Выберите файл сессий MobaXterm (.mxtsessions)", "MobaXterm Sessions (*.mxtsessions)|*.mxtsessions|Все файлы (*.*)|*.*");
+            if (string.IsNullOrEmpty(filePath)) return new { cancelled = true };
+            summary = _competitorImport.ImportMobaXterm(filePath, profileId);
+        }
+        else if (source == "securecrt")
+        {
+            string? picked = null;
+            Application.Current.Dispatcher.Invoke(() =>
+            {
+                var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? Application.Current.MainWindow;
+                string defDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VanDyke", "Config", "Sessions");
+                var dlg = new OpenFolderDialog
+                {
+                    Title = "Выберите папку Sessions от SecureCRT",
+                    InitialDirectory = Directory.Exists(defDir) ? defDir : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+                };
+                bool? ok = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+                if (ok == true) picked = dlg.FolderName;
+            });
+            if (string.IsNullOrEmpty(picked)) return new { cancelled = true };
+            summary = _competitorImport.ImportSecureCrt(picked, profileId);
+        }
+        else
+        {
+            throw new ArgumentException($"Неизвестный источник импорта: {source}");
+        }
+
+        return new
+        {
+            cancelled = false,
+            summary = new
+            {
+                source = summary.Source,
+                imported = summary.Imported,
+                skippedDuplicates = summary.SkippedDuplicates,
+                totalFound = summary.TotalFound
+            },
+            state = BuildStatePayload()
+        };
+    }
+
+    private static string? PickSingleFile(string title, string filter)
+    {
+        string? picked = null;
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? Application.Current.MainWindow;
+            var dlg = new OpenFileDialog { Title = title, Filter = filter };
+            bool? ok = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            if (ok == true) picked = dlg.FileName;
+        });
+        return picked;
+    }
+
+    private object HandlePickFolder(JsonElement payload)
+    {
+        string title = payload.TryGetProperty("title", out var tEl) ? (tEl.GetString() ?? "Выберите папку") : "Выберите папку";
+        string initial = payload.TryGetProperty("initialDirectory", out var iEl) ? (iEl.GetString() ?? "") : "";
+        string? picked = null;
+        Application.Current.Dispatcher.Invoke(() =>
+        {
+            var owner = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive) ?? Application.Current.MainWindow;
+            var dlg = new OpenFolderDialog { Title = title };
+            if (!string.IsNullOrWhiteSpace(initial) && Directory.Exists(initial))
+                dlg.InitialDirectory = initial;
+            bool? ok = owner != null ? dlg.ShowDialog(owner) : dlg.ShowDialog();
+            if (ok == true) picked = dlg.FolderName;
+        });
+        return new { cancelled = string.IsNullOrEmpty(picked), path = picked ?? "" };
+    }
+
+    private object HandleNetDiagScanSubnet(JsonElement payload)
+    {
+        string target = payload.TryGetProperty("target", out var tEl) ? (tEl.GetString() ?? "") : "";
+        int timeoutMs = payload.TryGetProperty("timeoutMs", out var tmEl) && tmEl.TryGetInt32(out int tm) ? tm : 500;
+        bool resolveDns = !payload.TryGetProperty("resolveDns", out var dEl) || dEl.GetBoolean();
+        return _netDiag.StartSubnetScan(target, timeoutMs, resolveDns);
+    }
+
+    private object HandleNetDiagScanPorts(JsonElement payload)
+    {
+        string host = payload.TryGetProperty("host", out var hEl) ? (hEl.GetString() ?? "") : "";
+        string ports = payload.TryGetProperty("ports", out var pEl) ? (pEl.GetString() ?? "") : "22,23,80,443,3389,8080,8291";
+        int timeoutMs = payload.TryGetProperty("timeoutMs", out var tmEl) && tmEl.TryGetInt32(out int tm) ? tm : 500;
+        bool grabBanner = payload.TryGetProperty("grabBanner", out var bEl) && bEl.GetBoolean();
+        return _netDiag.StartPortScan(host, ports, timeoutMs, grabBanner);
+    }
+
+    private object HandleNetDiagWol(JsonElement payload)
+    {
+        string mac = payload.TryGetProperty("mac", out var mEl) ? (mEl.GetString() ?? "") : "";
+        string? broadcast = payload.TryGetProperty("broadcast", out var bEl) ? bEl.GetString() : "255.255.255.255";
+        int port = payload.TryGetProperty("port", out var pEl) && pEl.TryGetInt32(out int p) ? p : 9;
+        return _netDiag.SendWakeOnLan(mac, broadcast, port);
     }
 
     private void Emit(string type, object payload)

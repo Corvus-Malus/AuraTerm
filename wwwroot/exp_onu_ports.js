@@ -91,24 +91,81 @@ window.AuraExpOnu = (() => {
     return !!(s && s.expOnuPortsEnabled);
   }
 
+  const BUILTIN_IDS = new Set(BUILTIN_PROFILES.map(p => p.id));
+  const DELETED_BADGE = '__DELETED__';
+  const ORDER_ID = '__order__';
+
+  function hasBuiltinChanges(settings) {
+    const s = settings || appRef?.state?.settings || {};
+    return Array.isArray(s.customVarProfiles) && s.customVarProfiles.some(p => p && BUILTIN_IDS.has(p.id));
+  }
+
+  function saveProfileOrder(s, orderedIds) {
+    if (!Array.isArray(s.customVarProfiles)) s.customVarProfiles = [];
+    const orderObj = {
+      id: ORDER_ID,
+      name: 'order',
+      badge: '__ORDER__',
+      fields: orderedIds.map(k => ({ key: String(k), label: '', placeholder: '', separator: '', defaultValue: '', width: 'sm' }))
+    };
+    const idx = s.customVarProfiles.findIndex(x => x && x.id === ORDER_ID);
+    if (idx >= 0) s.customVarProfiles[idx] = orderObj;
+    else s.customVarProfiles.push(orderObj);
+  }
+
   function getAllProfiles(settings) {
     const s = settings || appRef?.state?.settings || {};
-    const custom = Array.isArray(s.customVarProfiles)
-      ? s.customVarProfiles.filter(p => p && p.id && Array.isArray(p.fields) && p.fields.length > 0)
-      : [];
-    return [...BUILTIN_PROFILES, ...custom];
+    const customRaw = Array.isArray(s.customVarProfiles) ? s.customVarProfiles : [];
+    const overrides = new Map();
+    const extras = [];
+    let savedOrder = null;
+    for (const p of customRaw) {
+      if (!p || !p.id) continue;
+      if (p.id === ORDER_ID) {
+        if (Array.isArray(p.fields)) savedOrder = p.fields.map(f => f && f.key).filter(Boolean);
+        continue;
+      }
+      if (BUILTIN_IDS.has(p.id)) {
+        overrides.set(p.id, p);
+      } else if (p.badge !== DELETED_BADGE && Array.isArray(p.fields) && p.fields.length > 0) {
+        extras.push(p);
+      }
+    }
+    const result = [];
+    for (const b of BUILTIN_PROFILES) {
+      if (overrides.has(b.id)) {
+        const ov = overrides.get(b.id);
+        if (ov.badge === DELETED_BADGE || !Array.isArray(ov.fields) || ov.fields.length === 0) {
+          continue;
+        }
+        result.push({ ...ov, builtin: true, overridden: true });
+      } else {
+        result.push(b);
+      }
+    }
+    result.push(...extras);
+    if (savedOrder && savedOrder.length > 0 && result.length > 1) {
+      const rank = new Map(savedOrder.map((id, i) => [id, i]));
+      result.sort((a, b) => {
+        const ra = rank.has(a.id) ? rank.get(a.id) : 10000;
+        const rb = rank.has(b.id) ? rank.get(b.id) : 10000;
+        return ra - rb;
+      });
+    }
+    return result.length > 0 ? result : [BUILTIN_PROFILES[0]];
   }
 
   function getActiveProfile(settings) {
     const s = settings || appRef?.state?.settings || {};
     const all = getAllProfiles(s);
     const id = (s.activeVarProfileId || 'epon').trim();
-    return all.find(p => p.id === id) || BUILTIN_PROFILES[0];
+    return all.find(p => p.id === id) || all[0] || BUILTIN_PROFILES[0];
   }
 
   function getBucket(profileId) {
     const s = appRef?.state?.settings || {};
-    const prof = getAllProfiles(s).find(p => p.id === profileId) || BUILTIN_PROFILES[0];
+    const all = getAllProfiles(s);
+    const prof = all.find(p => p.id === profileId) || all[0] || BUILTIN_PROFILES[0];
     const makeDefaults = () => {
       const obj = {};
       prof.fields.forEach(f => { obj[f.key] = f.defaultValue || ''; });
@@ -573,27 +630,43 @@ window.AuraExpOnu = (() => {
     return { ok: true, variables: vals };
   }
 
-  // Renders per-step substitution checkboxes (EPON) + clickable {var} chips inside Macro Step Editor
+  function legacyFlagsToInlineToken(step) {
+    if (!step) return '';
+    let out = '';
+    if (step.expUseSlot) {
+      out += '{slot}';
+      if (step.expUsePort1) out += '/';
+    }
+    if (step.expUsePort1) out += '{port1}';
+    if (step.expUsePort2) {
+      if (out.length > 0) out += ':';
+      out += '{port2}';
+    }
+    return out;
+  }
+
+  // Renders clickable {var} chips inside Macro Step Editor (auto-migrating legacy EPON checkboxes into inline tokens)
   function renderStepEditorHtml(step, settings) {
     if (!isEnabled(settings)) return '';
     const active = getActiveProfile(settings);
-    const chipsHtml = active.fields.map(f => `
+    const hasSeparators = active.fields.length > 1 && active.fields.some(f => f.separator);
+    const fullComboToken = hasSeparators
+      ? active.fields.map((f, idx) => `{${f.key}}${idx < active.fields.length - 1 ? (f.separator || '') : ''}`).join('')
+      : '';
+    const comboChipHtml = fullComboToken
+      ? `<button type="button" class="var-chip-btn" style="border-color:var(--accent);color:var(--accent);" data-insert-var="${esc(fullComboToken)}" title="Вставить всю комбинацию сразу: ${esc(fullComboToken)}">⚡ ${esc(fullComboToken)}</button>`
+      : '';
+    const chipsHtml = comboChipHtml + active.fields.map(f => `
       <button type="button" class="var-chip-btn" data-insert-var="{${esc(f.key)}}" title="Вставить {${esc(f.key)}} в текст команды">＋ {${esc(f.key)}} <span style="opacity:0.65;">${esc(f.label || '')}</span></button>
     `).join('');
+    const legacyToken = legacyFlagsToInlineToken(step);
 
     return `
-      <div class="exp-step-box" id="exp-step-box">
+      <div class="exp-step-box" id="exp-step-box" data-legacy-token="${esc(legacyToken)}">
         <div class="exp-step-head">
           <span>⚡ Подстановка из панели переменных («${esc(active.name)}»):</span>
         </div>
         <div class="var-chips-row">${chipsHtml}</div>
-        ${active.id === 'epon' || step.expUseSlot || step.expUsePort1 || step.expUsePort2 ? `
-          <div class="exp-step-checks" style="margin-top:4px;">
-            <label class="checkbox-row"><input type="checkbox" id="st-exp-slot" ${step.expUseSlot ? 'checked' : ''} /> Слот</label>
-            <label class="checkbox-row"><input type="checkbox" id="st-exp-p1" ${step.expUsePort1 ? 'checked' : ''} /> Порт 1</label>
-            <label class="checkbox-row"><input type="checkbox" id="st-exp-p2" ${step.expUsePort2 ? 'checked' : ''} /> Порт 2</label>
-          </div>
-        ` : ''}
         <div class="exp-step-preview" id="st-exp-preview"></div>
       </div>
     `;
@@ -602,19 +675,23 @@ window.AuraExpOnu = (() => {
   function bindStepEditor(textEl, selectTypeFn) {
     const box = document.getElementById('exp-step-box');
     if (!box) return;
-    const cSlot = document.getElementById('st-exp-slot');
-    const cP1 = document.getElementById('st-exp-p1');
-    const cP2 = document.getElementById('st-exp-p2');
     const prev = document.getElementById('st-exp-preview');
+
+    // Auto-migrate legacy checkboxes into clean inline {slot}/{port1}:{port2} in the command text
+    const legacyTok = box.dataset.legacyToken || '';
+    if (legacyTok && textEl && !textEl.value.includes(legacyTok)) {
+      textEl.value = (textEl.value || '') + legacyTok;
+      box.dataset.legacyToken = '';
+    }
 
     const update = () => {
       const tmp = {
         text: textEl.value,
-        expUseSlot: !!(cSlot && cSlot.checked),
-        expUsePort1: !!(cP1 && cP1.checked),
-        expUsePort2: !!(cP2 && cP2.checked)
+        expUseSlot: false,
+        expUsePort1: false,
+        expUsePort2: false
       };
-      const any = tmp.expUseSlot || tmp.expUsePort1 || tmp.expUsePort2 || /\{[a-zA-Z0-9_\-]+\}/.test(tmp.text);
+      const any = /\{[a-zA-Z0-9_\-]+\}/.test(tmp.text);
       if (!any) {
         prev.innerHTML = `<span style="color:var(--text-muted);">Переменные не выбраны — строка отправится как обычный текст.</span>`;
       } else {
@@ -636,29 +713,16 @@ window.AuraExpOnu = (() => {
       };
     });
 
-    [cSlot, cP1, cP2].filter(Boolean).forEach(c => {
-      c.onchange = () => {
-        if (selectTypeFn) selectTypeFn('Text');
-        update();
-      };
-    });
     textEl.addEventListener('input', update);
     update();
   }
 
-  function readStepEditorValues(existingStep) {
-    const cSlot = document.getElementById('st-exp-slot');
-    if (!cSlot) {
-      return {
-        expUseSlot: !!(existingStep && existingStep.expUseSlot),
-        expUsePort1: !!(existingStep && existingStep.expUsePort1),
-        expUsePort2: !!(existingStep && existingStep.expUsePort2)
-      };
-    }
+  function readStepEditorValues() {
+    // Legacy flags are migrated into inline {slot}/{port1}:{port2} on edit
     return {
-      expUseSlot: !!document.getElementById('st-exp-slot')?.checked,
-      expUsePort1: !!document.getElementById('st-exp-p1')?.checked,
-      expUsePort2: !!document.getElementById('st-exp-p2')?.checked
+      expUseSlot: false,
+      expUsePort1: false,
+      expUsePort2: false
     };
   }
 
@@ -745,12 +809,13 @@ window.AuraExpOnu = (() => {
               Создайте свои наборы полей для верхней панели (от 1 до 4 полей). В макросах используйте <code>{ключ}</code> — значения подставятся автоматически при запуске.
             </div>
 
-            <div style="display:flex;flex-direction:column;gap:6px;">
+            <div id="vb-profiles-list" style="display:flex;flex-direction:column;gap:6px;">
               ${all.map(p => {
                 const isAct = p.id === activeId;
                 const keysTxt = p.fields.map(f => `{${f.key}}`).join(' ');
                 return `
-                  <div class="setting-row-card" style="padding:9px 12px;${isAct ? 'border-color:var(--accent);background:var(--accent-soft);' : ''}">
+                  <div class="setting-row-card vp-card" draggable="${all.length > 1 ? 'true' : 'false'}" data-vp-id="${esc(p.id)}" style="padding:9px 12px;${isAct ? 'border-color:var(--accent);background:var(--accent-soft);' : ''}">
+                    ${all.length > 1 ? `<span class="vp-drag-handle" title="Перетащите, чтобы изменить порядок">⋮⋮</span>` : ''}
                     <div style="min-width:0;flex:1;">
                       <div style="font-weight:600;display:flex;align-items:center;gap:6px;">
                         <span class="pill">${esc(p.badge || 'VAR')}</span>
@@ -761,8 +826,8 @@ window.AuraExpOnu = (() => {
                     </div>
                     <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
                       ${!isAct ? `<button class="btn" data-vp-use="${esc(p.id)}" style="height:28px;padding:0 10px;font-size:0.82rem;">Выбрать</button>` : ''}
-                      ${!p.builtin ? `<button class="mini-btn" data-vp-edit="${esc(p.id)}" title="Редактировать">✎</button>` : ''}
-                      ${!p.builtin ? `<button class="mini-btn del" data-vp-del="${esc(p.id)}" title="Удалить">✕</button>` : ''}
+                      <button class="mini-btn" data-vp-edit="${esc(p.id)}" title="Редактировать">✎</button>
+                      ${all.length > 1 ? `<button class="mini-btn del" data-vp-del="${esc(p.id)}" title="Удалить">✕</button>` : ''}
                     </div>
                   </div>
                 `;
@@ -784,7 +849,16 @@ window.AuraExpOnu = (() => {
 
               <div style="display:flex;align-items:center;justify-content:space-between;">
                 <span style="font-size:0.84rem;font-weight:600;color:var(--text-muted);">Поля (1–4 шт.)</span>
-                ${draft.fields.length < 4 ? `<button class="btn" id="vb-add-field" style="height:28px;padding:0 10px;font-size:0.8rem;">＋ Добавить поле</button>` : ''}
+                ${draft.fields.length < 4 ? `<button class="btn" id="vb-add-field" style="height:28px;padding:0 10px;font-size:0.8rem;">＋ Добавить поле</button>` : '<span style="font-size:0.78rem;color:var(--text-muted);">Достигнут максимум (4 поля)</span>'}
+              </div>
+
+              <div class="var-builder-row" style="font-size:0.74rem;color:var(--text-muted);padding:0 2px;opacity:.85;">
+                <span style="flex:1.1;">Подпись в поле</span>
+                <span style="flex:0.9;">Имя {ключа}</span>
+                <span style="width:66px;">Раздел.</span>
+                <span style="width:82px;">Ширина</span>
+                <span style="width:74px;">По умолч.</span>
+                <span style="width:24px;"></span>
               </div>
 
               <div style="display:flex;flex-direction:column;gap:6px;" id="vb-fields-list">
@@ -815,7 +889,8 @@ window.AuraExpOnu = (() => {
               </div>
             </div>
           </div>
-          <div class="modal-footer">
+          <div class="modal-footer" style="justify-content:${hasBuiltinChanges(s) ? 'space-between' : 'flex-end'};">
+            ${hasBuiltinChanges(s) ? `<button class="btn" id="vb-restore-builtins" title="Вернуть исходные встроенные профили (EPON / ONU, Свитч / Сеть, Linux / Docker)">↺ Восстановить встроенные</button>` : ''}
             <button class="btn btn-primary" id="vb-done">Готово</button>
           </div>
         </div>
@@ -861,6 +936,60 @@ window.AuraExpOnu = (() => {
         };
       });
 
+      // Drag-and-drop reordering for variable profiles
+      let draggedVpId = null;
+      const vpCards = backdrop.querySelectorAll('.vp-card[draggable="true"]');
+      const clearDropHints = () => vpCards.forEach(c => c.classList.remove('drag-over-top', 'drag-over-bottom'));
+      vpCards.forEach(card => {
+        card.addEventListener('dragstart', e => {
+          if (e.target.closest('button')) { e.preventDefault(); return; }
+          draggedVpId = card.dataset.vpId;
+          card.classList.add('dragging');
+          try {
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/plain', draggedVpId);
+          } catch {}
+        });
+        card.addEventListener('dragover', e => {
+          if (!draggedVpId || card.dataset.vpId === draggedVpId) return;
+          e.preventDefault();
+          try { e.dataTransfer.dropEffect = 'move'; } catch {}
+          clearDropHints();
+          const rect = card.getBoundingClientRect();
+          const after = (e.clientY - rect.top) > rect.height / 2;
+          card.classList.add(after ? 'drag-over-bottom' : 'drag-over-top');
+        });
+        card.addEventListener('dragleave', () => {
+          card.classList.remove('drag-over-top', 'drag-over-bottom');
+        });
+        card.addEventListener('drop', e => {
+          e.preventDefault();
+          const targetId = card.dataset.vpId;
+          const srcId = draggedVpId || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
+          clearDropHints();
+          if (!srcId || !targetId || srcId === targetId) return;
+          const rect = card.getBoundingClientRect();
+          const insertAfter = (e.clientY - rect.top) > rect.height / 2;
+          const ids = getAllProfiles(s).map(p => p.id);
+          const fromIdx = ids.indexOf(srcId);
+          if (fromIdx < 0) return;
+          ids.splice(fromIdx, 1);
+          let toIdx = ids.indexOf(targetId);
+          if (toIdx < 0) return;
+          if (insertAfter) toIdx += 1;
+          ids.splice(toIdx, 0, srcId);
+          saveProfileOrder(s, ids);
+          renderBarContent();
+          appRef.saveSettingsDebounced?.();
+          renderModal();
+        });
+        card.addEventListener('dragend', () => {
+          draggedVpId = null;
+          card.classList.remove('dragging');
+          clearDropHints();
+        });
+      });
+
       backdrop.querySelectorAll('[data-vp-use]').forEach(btn => {
         btn.onclick = () => {
           s.activeVarProfileId = btn.dataset.vpUse;
@@ -873,26 +1002,45 @@ window.AuraExpOnu = (() => {
 
       backdrop.querySelectorAll('[data-vp-edit]').forEach(btn => {
         btn.onclick = () => {
-          const found = s.customVarProfiles.find(x => x.id === btn.dataset.vpEdit);
+          const found = getAllProfiles(s).find(x => x.id === btn.dataset.vpEdit);
           if (!found) return;
           editingId = found.id;
           draft = JSON.parse(JSON.stringify(found));
           renderModal();
+          document.getElementById('vb-name')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         };
       });
 
       backdrop.querySelectorAll('[data-vp-del]').forEach(btn => {
         btn.onclick = () => {
           const id = btn.dataset.vpDel;
-          const found = s.customVarProfiles.find(x => x.id === id);
+          const allNow = getAllProfiles(s);
+          if (allNow.length <= 1) {
+            appRef.toast?.('Должен остаться хотя бы один профиль переменных.', 'warning');
+            return;
+          }
+          const found = allNow.find(x => x.id === id);
           if (!found) return;
+          const isBuilt = BUILTIN_IDS.has(id);
           window.AuraModals.openConfirmModal(
             'Удалить профиль переменных?',
-            `Удалить пользовательский профиль «${found.name}»?`,
+            isBuilt
+              ? `Удалить встроенный профиль «${found.name}»? Его всегда можно вернуть кнопкой «↺ Восстановить встроенные».`
+              : `Удалить пользовательский профиль «${found.name}»?`,
             '🗑 Удалить',
             () => {
-              s.customVarProfiles = s.customVarProfiles.filter(x => x.id !== id);
-              if (s.activeVarProfileId === id) s.activeVarProfileId = 'epon';
+              if (isBuilt) {
+                const idx = s.customVarProfiles.findIndex(x => x.id === id);
+                const tombstone = { id, name: found.name, badge: DELETED_BADGE, fields: [] };
+                if (idx >= 0) s.customVarProfiles[idx] = tombstone;
+                else s.customVarProfiles.push(tombstone);
+              } else {
+                s.customVarProfiles = s.customVarProfiles.filter(x => x.id !== id);
+              }
+              if (s.activeVarProfileId === id) {
+                s.activeVarProfileId = getAllProfiles(s)[0]?.id || 'epon';
+              }
+              if (editingId === id) resetDraft();
               renderBarContent();
               appRef.saveSettingsDebounced?.();
               renderModal();
@@ -901,6 +1049,18 @@ window.AuraExpOnu = (() => {
           );
         };
       });
+
+      const restoreBtn = document.getElementById('vb-restore-builtins');
+      if (restoreBtn) {
+        restoreBtn.onclick = () => {
+          s.customVarProfiles = s.customVarProfiles.filter(x => !x || !BUILTIN_IDS.has(x.id));
+          if (editingId && BUILTIN_IDS.has(editingId)) resetDraft();
+          renderBarContent();
+          appRef.saveSettingsDebounced?.();
+          renderModal();
+          appRef.toast?.('Встроенные профили восстановлены', 'success');
+        };
+      }
 
       const cancelEdit = document.getElementById('vb-cancel-edit');
       if (cancelEdit) cancelEdit.onclick = () => { resetDraft(); renderModal(); };
@@ -946,7 +1106,7 @@ window.AuraExpOnu = (() => {
   function renderSettingsCategory(contentEl, app, saveNow) {
     const s = app.state.settings;
     const active = getActiveProfile(s);
-    const customCnt = Array.isArray(s.customVarProfiles) ? s.customVarProfiles.length : 0;
+    const totalCnt = getAllProfiles(s).length;
 
     contentEl.innerHTML = `
       <div>
@@ -981,7 +1141,7 @@ window.AuraExpOnu = (() => {
       <div class="setting-row-card">
         <div class="setting-row-info">
           <div class="setting-row-title">Конструктор профилей переменных</div>
-          <div class="setting-row-desc">Сейчас активен: <b>${esc(active.name)}</b> (своих профилей: ${customCnt}). Создавайте любые наборы полей под свою работу.</div>
+          <div class="setting-row-desc">Сейчас активен: <b>${esc(active.name)}</b> (всего профилей: ${totalCnt}). Создавайте, редактируйте или удаляйте любые наборы полей под свою работу.</div>
         </div>
         <button class="btn btn-primary" id="sw-open-var-builder">⚙ Открыть конструктор…</button>
       </div>

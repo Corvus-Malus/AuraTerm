@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.locale.1.6.0.schema.json
+
+PackageIdentifier: Corvus-Malus.AuraTerm
+PackageVersion: 2.3.0
+PackageLocale: ru-RU
+Publisher: Adam Dudarov
+PublisherUrl: https://github.com/Corvus-Malus
+PublisherSupportUrl: https://github.com/Corvus-Malus/AuraTerm/issues
+Author: Adam Dudarov
+PackageName: AuraTerm
+PackageUrl: https://github.com/Corvus-Malus/AuraTerm
+License: MIT
+LicenseUrl: https://github.com/Corvus-Malus/AuraTerm/blob/main/LICENSE
+ShortDescription: Портативный сетевой терминал для Windows (SSH, Telnet, SFTP, Serial, Jump Host, туннели и инструменты инженера)
+Description: >-
+  AuraTerm — портативный десктопный сетевой терминал для Windows (WPF + WebView2 + xterm.js)
+  для сетевых инженеров и системных администраторов. Поддерживает SSH (включая Jump Host и туннели -L/-R/-D),
+  Telnet, SFTP/SCP со встроенным редактором кода, Serial/COM, иерархический автологин по подсетям CIDR (Telnet/SSH/RDP),
+  сетевую диагностику (сканер подсети/портов, Wake-on-LAN, локальные порты), макросы с таймерами,
+  встроенный TFTP/HTTP сервер, менеджер SSH-ключей с ssh-copy-id, триггеры-реакции, Config Diff, карту CDP/LLDP, 35 тем и 5 языков.
+ReleaseNotesUrl: https://github.com/Corvus-Malus/AuraTerm/releases/tag/v2.3.0
+ManifestType: locale
+ManifestVersion: 1.6.0

@@ -31,8 +31,10 @@ public class FileServerService : IDisposable
     public bool TftpRunning { get; private set; }
     public int TftpPort { get; private set; } = 69;
     public bool TftpAllowUpload { get; private set; } = true;
+    public DateTime? TftpAutoStopAtUtc { get; private set; }
     public bool HttpRunning { get; private set; }
     public int HttpPort { get; private set; } = 8080;
+    public DateTime? HttpAutoStopAtUtc { get; private set; }
     public string LastError { get; private set; } = string.Empty;
 
     public event Action<object>? StatusChanged;
@@ -64,8 +66,10 @@ public class FileServerService : IDisposable
             tftpRunning = TftpRunning,
             tftpPort = TftpPort,
             tftpAllowUpload = TftpAllowUpload,
+            tftpAutoStopAtUtcMs = TftpAutoStopAtUtc.HasValue ? new DateTimeOffset(TftpAutoStopAtUtc.Value).ToUnixTimeMilliseconds() : (long?)null,
             httpRunning = HttpRunning,
             httpPort = HttpPort,
+            httpAutoStopAtUtcMs = HttpAutoStopAtUtc.HasValue ? new DateTimeOffset(HttpAutoStopAtUtc.Value).ToUnixTimeMilliseconds() : (long?)null,
             lastError = LastError,
             localIps = GetLocalIpv4Addresses(),
             files,
@@ -88,7 +92,7 @@ public class FileServerService : IDisposable
         EmitStatus();
     }
 
-    public object StartTftp(int port, bool allowUpload, string? rootDir = null)
+    public object StartTftp(int port, bool allowUpload, string? rootDir = null, int autoStopSeconds = 0)
     {
         lock (_sync)
         {
@@ -114,13 +118,40 @@ public class FileServerService : IDisposable
                 _tftpSocket = udp;
                 _tftpCts = new CancellationTokenSource();
                 TftpRunning = true;
+                int clampedStop = autoStopSeconds > 0 ? Math.Clamp(autoStopSeconds, 10, 86400) : 0;
+                TftpAutoStopAtUtc = clampedStop > 0 ? DateTime.UtcNow.AddSeconds(clampedStop) : null;
                 var ct = _tftpCts.Token;
-                AddLog("TFTP", $"0.0.0.0:{port}", $"TFTP сервер запущен (порт UDP {port}, запись: {(allowUpload ? "вкл" : "выкл")})");
+                string timerNote = clampedStop > 0 ? $", авто-стоп: {clampedStop}с" : "";
+                AddLog("TFTP", $"0.0.0.0:{port}", $"TFTP сервер запущен (порт UDP {port}, запись: {(allowUpload ? "вкл" : "выкл")}{timerNote})");
                 _ = Task.Run(() => TftpLoopAsync(udp, ct), ct);
+                if (clampedStop > 0)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(clampedStop), ct);
+                            if (!ct.IsCancellationRequested)
+                            {
+                                lock (_sync)
+                                {
+                                    if (TftpRunning && _tftpCts != null && _tftpCts.Token == ct)
+                                    {
+                                        AddLog("TFTP", "timer", $"⏱ TFTP сервер автоматически остановлен ({clampedStop}с)");
+                                        StopTftpInternal(logStop: false);
+                                    }
+                                }
+                                EmitStatus();
+                            }
+                        }
+                        catch (OperationCanceledException) { }
+                    });
+                }
             }
             catch (Exception ex)
             {
                 TftpRunning = false;
+                TftpAutoStopAtUtc = null;
                 LastError = $"TFTP UDP:{port}: {ex.Message}";
                 AddLog("TFTP", "error", LastError, isError: true);
             }
@@ -139,19 +170,20 @@ public class FileServerService : IDisposable
         return GetStatus();
     }
 
-    private void StopTftpInternal()
+    private void StopTftpInternal(bool logStop = true)
     {
         bool wasRunning = TftpRunning;
         TftpRunning = false;
+        TftpAutoStopAtUtc = null;
         try { _tftpCts?.Cancel(); } catch { }
         try { _tftpSocket?.Close(); _tftpSocket?.Dispose(); } catch { }
         _tftpSocket = null;
         try { _tftpCts?.Dispose(); } catch { }
         _tftpCts = null;
-        if (wasRunning) AddLog("TFTP", "local", "TFTP сервер остановлен");
+        if (wasRunning && logStop) AddLog("TFTP", "local", "TFTP сервер остановлен");
     }
 
-    public object StartHttp(int port, string? rootDir = null)
+    public object StartHttp(int port, string? rootDir = null, int autoStopSeconds = 0)
     {
         lock (_sync)
         {
@@ -177,13 +209,40 @@ public class FileServerService : IDisposable
                 _httpListener = listener;
                 _httpCts = new CancellationTokenSource();
                 HttpRunning = true;
+                int clampedStop = autoStopSeconds > 0 ? Math.Clamp(autoStopSeconds, 10, 86400) : 0;
+                HttpAutoStopAtUtc = clampedStop > 0 ? DateTime.UtcNow.AddSeconds(clampedStop) : null;
                 var ct = _httpCts.Token;
-                AddLog("HTTP", $"0.0.0.0:{port}", $"HTTP сервер запущен (порт TCP {port})");
+                string timerNote = clampedStop > 0 ? $", авто-стоп: {clampedStop}с" : "";
+                AddLog("HTTP", $"0.0.0.0:{port}", $"HTTP сервер запущен (порт TCP {port}{timerNote})");
                 _ = Task.Run(() => HttpLoopAsync(listener, ct), ct);
+                if (clampedStop > 0)
+                {
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(clampedStop), ct);
+                            if (!ct.IsCancellationRequested)
+                            {
+                                lock (_sync)
+                                {
+                                    if (HttpRunning && _httpCts != null && _httpCts.Token == ct)
+                                    {
+                                        AddLog("HTTP", "timer", $"⏱ HTTP сервер автоматически остановлен ({clampedStop}с)");
+                                        StopHttpInternal(logStop: false);
+                                    }
+                                }
+                                EmitStatus();
+                            }
+                        }
+                        catch (OperationCanceledException) { }
+                    });
+                }
             }
             catch (Exception ex)
             {
                 HttpRunning = false;
+                HttpAutoStopAtUtc = null;
                 LastError = $"HTTP TCP:{port}: {ex.Message}";
                 AddLog("HTTP", "error", LastError, isError: true);
             }
@@ -202,16 +261,17 @@ public class FileServerService : IDisposable
         return GetStatus();
     }
 
-    private void StopHttpInternal()
+    private void StopHttpInternal(bool logStop = true)
     {
         bool wasRunning = HttpRunning;
         HttpRunning = false;
+        HttpAutoStopAtUtc = null;
         try { _httpCts?.Cancel(); } catch { }
         try { _httpListener?.Stop(); } catch { }
         _httpListener = null;
         try { _httpCts?.Dispose(); } catch { }
         _httpCts = null;
-        if (wasRunning) AddLog("HTTP", "local", "HTTP сервер остановлен");
+        if (wasRunning && logStop) AddLog("HTTP", "local", "HTTP сервер остановлен");
     }
 
     public void StopAll()

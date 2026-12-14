@@ -1,0 +1,31 @@
+{
+    "version": "2.3.0",
+    "description": "Portable Windows network terminal (SSH, Telnet, SFTP, Serial, Jump Host, Tunnels & Engineer Toolkit)",
+    "homepage": "https://github.com/Corvus-Malus/AuraTerm",
+    "license": "MIT",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Corvus-Malus/AuraTerm/releases/download/v2.3.0/AuraTerm-v2.3.0-win-x64-portable.zip",
+            "hash": "93da4f166b3251e784d1d826f301122d086f0fc36163d769c42037dfed17129a",
+            "extract_dir": "AuraTerm"
+        }
+    },
+    "bin": "AuraTerm.exe",
+    "shortcuts": [
+        [
+            "AuraTerm.exe",
+            "AuraTerm"
+        ]
+    ],
+    "persist": "data",
+    "checkver": {
+        "github": "https://github.com/Corvus-Malus/AuraTerm"
+    },
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/Corvus-Malus/AuraTerm/releases/download/v$version/AuraTerm-v$version-win-x64-portable.zip"
+            }
+        }
+    }
+}

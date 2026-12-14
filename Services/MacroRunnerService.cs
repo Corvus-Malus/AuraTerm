@@ -37,6 +37,18 @@ public class MacroRunnerService
     {
         var macro = _storage.Data.Macros.FirstOrDefault(m => m.Id == macroId);
         if (macro == null) return;
+        await RunMacroDefinitionAsync(macro, session, variables, insertOnlyOverride, repeatIntervalSecOverride, repeatDurationSecOverride);
+    }
+
+    public async Task RunMacroDefinitionAsync(
+        MacroDefinition macro,
+        ITerminalSession session,
+        Dictionary<string, string>? variables = null,
+        bool? insertOnlyOverride = null,
+        int? repeatIntervalSecOverride = null,
+        int? repeatDurationSecOverride = null)
+    {
+        if (macro == null || macro.Steps == null || macro.Steps.Count == 0) return;
 
         bool insertOnly = insertOnlyOverride ?? macro.InsertOnly;
         if (insertOnly)

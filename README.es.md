@@ -15,17 +15,21 @@ Toda la configuración, credenciales cifradas con **AES-256-GCM**, marcadores, r
 ## Características principales
 
 - **Protocolos y túneles:** SSH (claves, contraseñas, **Jump Host / Bastion ProxyJump** y **Túneles SSH Local `-L`, Remote `-R`, Dynamic SOCKS5 `-D`**), Telnet (RFC 854, NAWS, Keep-Alive), shells locales de Windows (PowerShell, CMD, Git Bash, WSL vía ConPTY), puertos Serial/COM, Raw TCP y lanzamiento rápido de **RDP** y **Web**.
-- **Autologin jerárquico por subredes:** configura credenciales y macros de inicio por subred (`10.0.0.0/16`, `10.0.*.*`, rangos IP) con probador de coincidencias integrado.
-- **Herramientas para ingenieros (`🛠 Инструменты` / `Ctrl+K`):**
+- **Autologin jerárquico por subredes:** configura credenciales y macros de inicio por subred (`10.0.0.0/16`, `10.0.*.*`, rangos IP) para **Telnet**, **SSH** y **RDP** (usuario automático en `mstsc.exe`) con probador integrado.
+- **Herramientas para ingenieros (`🛠 Herramientas` / `Ctrl+K`):**
+  - **🌐 Diagnóstico de red (4 en 1):** escáner de subred (ICMP + ARP MAC/fabricante/DNS), escáner de puertos con banner, **Wake-on-LAN** y **puertos locales de Windows** (TCP/UDP + PID).
   - **🔄 Reconexión automática (Auto-Reconnect)** con cuenta regresiva y botón de cancelar.
-  - **📡 Mini servidor TFTP y HTTP integrado** para actualizar firmware o respaldar configuraciones de routers/OLTs sin permisos de administrador ni Tftpd64 externo.
+  - **📡 Mini servidor TFTP y HTTP integrado** con temporizador de apagado automático para actualizar firmware o respaldar configuraciones de routers/OLTs sin permisos de administrador.
   - **🔑 Gestor de claves SSH y `ssh-copy-id` en 1 clic** — genera claves portables `Ed25519` / `RSA 4096` en `data/keys/` e instálalas en servidores Linux/VPS al instante.
   - **⚡ Disparadores inteligentes (Auto-Respond / Expect)** — paginación automática en `--More--`, respuestas automáticas y alertas sonoras ante errores.
   - **⌨ Barra flotante de comandos (`Alt+C`)** — editor multilínea con historial y envío masivo a una o todas las pestañas.
   - **📊 Comparador de configuraciones (Config Diff)** — diferencias a color entre salidas de terminal, logs guardados o archivos.
-- **Macros, Snippets, Temporizadores y Variables contextuales:** editor paso a paso, grabación en vivo, temporizadores cíclicos (`⏱`), modo snippet, protección de macros peligrosos y barra superior de variables (`{slot}/{port1}:{port2}`).
-- **Explorador SFTP / SCP, Búsqueda de logs y Monitoreo:** gestión remota de archivos (con respaldo Shell+SCP para OpenWrt/BusyBox), búsqueda Regex en logs y gráficos ligeros de CPU / RAM / red.
-- **Interfaz pulida:** 35 temas + creador de temas, 5 idiomas (RU, EN, DE, ES, ZH) con ayuda localizada, 3 modos de animación, esquinas redondeadas DWM de Windows 11 y tipografía personalizable.
+  - **🗺 Mapa interactivo de red (CDP / LLDP)** — opcional (desactivado por defecto, 0 % de carga) con arrastre fluido, zoom, pantalla completa y exportación a SVG.
+  - **📥 Importación en 1 clic** desde **PuTTY**, **OpenSSH (`~/.ssh/config`)**, **MobaXterm (`.mxtsessions`)** y **SecureCRT**.
+  - **🔄 Comprobación opcional de actualizaciones** desde GitHub Releases.
+- **Marcadores de Shell local, Macros y Variables contextuales:** guarda PowerShell/CMD/Git Bash/WSL con carpeta y comandos de inicio, macros internas exclusivas del marcador, temporizadores (`⏱`) y perfiles de variables editables/reordenables (`{slot}/{port1}:{port2}`).
+- **Explorador SFTP / SCP, Editor Pro, Búsqueda de logs y Monitoreo:** gestión remota de archivos (con respaldo Shell+SCP para OpenWrt/BusyBox), **editor remoto Pro** (números de línea, 10 lenguajes, `LF/CRLF`, buscar y reemplazar, `Ctrl+S`), búsqueda Regex en logs y gráficos ocultables de CPU / RAM / red.
+- **Interfaz pulida y notificaciones:** **pantalla completa real (`F11`)** con barra desplegable al pasar el ratón, **siempre visible**, ventanas separadas compactas, pestañas fijadas/coloreadas, notificaciones de Windows + **Flash Taskbar**, 5 tonos Bell, protección al pegar varias líneas, menú contextual opcional de Explorer («Abrir en AuraTerm»), 35 temas y 5 idiomas (RU, EN, DE, ES, ZH).
 
 ---
 

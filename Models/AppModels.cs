@@ -41,8 +41,12 @@ public class Bookmark
     public string Notes { get; set; } = string.Empty;
     public string PostLoginMacroId { get; set; } = string.Empty;
     public int PostLoginMacroDelayMs { get; set; } = 700;
+    public List<MacroStep> InlinePostLoginMacroSteps { get; set; } = new();
     public string JumpHostBookmarkId { get; set; } = string.Empty;
     public string AutoReconnectMode { get; set; } = string.Empty; // "" = global | "on" | "off"
+    public string ShellCommand { get; set; } = string.Empty;
+    public string WorkingDirectory { get; set; } = string.Empty;
+    public string StartupCommands { get; set; } = string.Empty;
     public int SerialBaudRate { get; set; } = 115200;
     public int SerialDataBits { get; set; } = 8;
     public string SerialParity { get; set; } = "None";
@@ -67,6 +71,7 @@ public class SubnetRule
     public bool Enabled { get; set; } = true;
     public string PostLoginMacroId { get; set; } = string.Empty;
     public int PostLoginMacroDelayMs { get; set; } = 700;
+    public List<MacroStep> InlinePostLoginMacroSteps { get; set; } = new();
     public string Notes { get; set; } = string.Empty;
     public string ProfileId { get; set; } = string.Empty;
 }
@@ -188,6 +193,17 @@ public class AppSettings
     public bool EnableAutoRespond { get; set; } = true;
     public List<AutoRespondRule> AutoRespondRules { get; set; } = new();
     public bool ShowTooltips { get; set; } = true;
+    public bool CheckUpdatesOnStart { get; set; } = true;
+    public bool EnableTopologyCollector { get; set; } = false;
+    public bool SmartTabNotifications { get; set; } = true;
+    public string SmartNotifyScope { get; set; } = "system"; // app | system | badge
+    public bool WarnMultiLinePaste { get; set; } = true;
+    public string BellMode { get; set; } = "visual"; // off | visual | sound | both
+    public string BellSound { get; set; } = "chime"; // chime | crystal | radar | retro | sonar
+    public int BellVolume { get; set; } = 50; // 10..100
+    public int BellRepeat { get; set; } = 1; // 1 | 2 | 3 | 5
+    public int BellIntervalMs { get; set; } = 600; // 300 | 600 | 1000 | 2000 | 3000
+    public bool FlashTaskbar { get; set; } = true;
     public bool EnableServerMonitoring { get; set; } = true;
     public int MonitoringIntervalSec { get; set; } = 5;
     public bool EnableSyntaxHighlighting { get; set; } = true;
@@ -219,6 +235,16 @@ public class AppSettings
     public List<VarBarProfileDefinition> CustomVarProfiles { get; set; } = new();
     #endregion
     public bool MasterPasswordEnabled { get; set; } = false;
+    public List<WolDevice> WolDevices { get; set; } = new();
+}
+
+public class WolDevice
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = string.Empty;
+    public string Mac { get; set; } = string.Empty;
+    public string BroadcastIp { get; set; } = "255.255.255.255";
+    public int Port { get; set; } = 9;
 }
 
 public class SshTunnelRule
@@ -260,6 +286,10 @@ public class ConnectRequest
     public string? Password { get; set; }
     public string? PrivateKeyPath { get; set; }
     public string? ShellCommand { get; set; }
+    public string? WorkingDirectory { get; set; }
+    public string? StartupCommands { get; set; }
+    public int StartupCommandsDelayMs { get; set; } = 700;
+    public List<MacroStep>? InlinePostLoginMacroSteps { get; set; }
     public int SerialBaudRate { get; set; } = 115200;
     public int SerialDataBits { get; set; } = 8;
     public string SerialParity { get; set; } = "None";
@@ -280,5 +310,6 @@ public class ResolvedCredentials
     public string PasswordPromptRegex { get; set; } = @"(?i)(password|passcode|passwd)\s*:\s*$";
     public string PostLoginMacroId { get; set; } = string.Empty;
     public int PostLoginMacroDelayMs { get; set; } = 700;
+    public List<MacroStep> InlinePostLoginMacroSteps { get; set; } = new();
     public bool HasCredentials => !string.IsNullOrEmpty(Username) || !string.IsNullOrEmpty(Password) || !string.IsNullOrEmpty(PrivateKeyPath);
 }

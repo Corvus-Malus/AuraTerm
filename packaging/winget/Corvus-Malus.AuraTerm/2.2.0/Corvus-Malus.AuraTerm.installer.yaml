@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+
+PackageIdentifier: Corvus-Malus.AuraTerm
+PackageVersion: 2.2.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: AuraTerm\AuraTerm.exe
+  PortableCommandAlias: auraterm
+ReleaseDate: 2026-12-13
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/Corvus-Malus/AuraTerm/releases/download/v2.2.0/AuraTerm-v2.2.0-win-x64-portable.zip
+  InstallerSha256: 577E9F20F8559762EE1418B1C0769D7FF4DAFEDC98A4A859C0DE2725491BF6EA
+ManifestType: installer
+ManifestVersion: 1.6.0

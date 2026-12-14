@@ -20,6 +20,8 @@ public static class UriProtocolService
 {
     private const string PipeName = "AuraTerm_UriProtocol_IPC_v1";
     private const string RegRootPath = @"Software\Classes\auraterm";
+    private const string ExplorerBgPath = @"Software\Classes\Directory\Background\shell\AuraTerm";
+    private const string ExplorerDirPath = @"Software\Classes\Directory\shell\AuraTerm";
 
     public static bool IsAuraTermUri(string? arg) =>
         !string.IsNullOrWhiteSpace(arg) &&
@@ -27,6 +29,30 @@ public static class UriProtocolService
 
     public static string? FindUriArg(string[] args) =>
         args?.FirstOrDefault(IsAuraTermUri)?.Trim();
+
+    /// <summary>
+    /// Converts a "--cwd <folder>" CLI argument (e.g. from Windows Explorer context menu)
+    /// into an internal auraterm://local/?cwd=... URI so both fresh launch and single-instance
+    /// Named Pipe forwarding open a local shell directly in that directory.
+    /// </summary>
+    public static string? FindCwdArg(string[] args)
+    {
+        if (args == null || args.Length == 0) return null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (string.Equals(args[i], "--cwd", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                var raw = (args[i + 1] ?? string.Empty).Trim().Trim('"');
+                // Windows Explorer passes "C:\"" for drive roots; normalize cleanly
+                if (raw.Length == 2 && raw[1] == ':') raw += "\\";
+                if (!string.IsNullOrWhiteSpace(raw) && Directory.Exists(raw))
+                {
+                    return "auraterm://local/?cwd=" + Uri.EscapeDataString(raw);
+                }
+            }
+        }
+        return null;
+    }
 
     /// <summary>
     /// Attempts to forward an auraterm:// URI to an already-running AuraTerm instance.
@@ -90,7 +116,7 @@ public static class UriProtocolService
         return cts;
     }
 
-    public sealed record ParsedUri(string Mode, string Host, int Port, string? Username);
+    public sealed record ParsedUri(string Mode, string Host, int Port, string? Username, string? WorkingDirectory = null);
 
     public static ParsedUri? ParseUri(string rawUri)
     {
@@ -99,6 +125,21 @@ public static class UriProtocolService
         {
             var body = rawUri.Trim().Substring("auraterm://".Length).Trim('/');
             if (string.IsNullOrWhiteSpace(body)) return null;
+
+            // Special local working-directory URI: auraterm://local/?cwd=...
+            if (body.StartsWith("local", StringComparison.OrdinalIgnoreCase))
+            {
+                int qPos = body.IndexOf("cwd=", StringComparison.OrdinalIgnoreCase);
+                string? cwd = null;
+                if (qPos >= 0)
+                {
+                    var val = body.Substring(qPos + 4);
+                    int amp = val.IndexOf('&');
+                    if (amp >= 0) val = val.Substring(0, amp);
+                    cwd = Uri.UnescapeDataString(val).Trim();
+                }
+                return new ParsedUri("Local", string.Empty, 0, null, cwd);
+            }
 
             string mode = "ask";
             string target = body;
@@ -210,5 +251,58 @@ public static class UriProtocolService
             Registry.CurrentUser.DeleteSubKeyTree(RegRootPath, throwOnMissingSubKey: false);
         }
         catch { }
+    }
+
+    public static bool IsExplorerContextMenuRegistered()
+    {
+        try
+        {
+            using var k1 = Registry.CurrentUser.OpenSubKey(ExplorerBgPath + @"\command");
+            var v1 = k1?.GetValue(null) as string;
+            if (!string.IsNullOrWhiteSpace(v1) && v1.Contains("AuraTerm", StringComparison.OrdinalIgnoreCase))
+                return true;
+            using var k2 = Registry.CurrentUser.OpenSubKey(ExplorerDirPath + @"\command");
+            var v2 = k2?.GetValue(null) as string;
+            return !string.IsNullOrWhiteSpace(v2) && v2.Contains("AuraTerm", StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Adds "Открыть в AuraTerm" to Windows Explorer right-click menu using ONLY two
+    /// isolated HKCU\...\shell\AuraTerm leaf keys (no admin rights, zero HKLM writes).
+    /// </summary>
+    public static string RegisterExplorerContextMenu()
+    {
+        var exePath = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+            throw new InvalidOperationException("Не удалось определить путь к AuraTerm.exe.");
+
+        void WriteMenuKey(string path, string folderArg)
+        {
+            using var root = Registry.CurrentUser.CreateSubKey(path);
+            root.SetValue(null, "Открыть в AuraTerm");
+            root.SetValue("Icon", $"\"{exePath}\",0");
+            using var cmd = root.CreateSubKey("command");
+            cmd.SetValue(null, $"\"{exePath}\" --cwd \"{folderArg}\"");
+        }
+
+        // Right-click inside an open folder background (%V) and on a folder icon (%1)
+        WriteMenuKey(ExplorerBgPath, "%V");
+        WriteMenuKey(ExplorerDirPath, "%1");
+        return exePath;
+    }
+
+    /// <summary>
+    /// Completely removes ONLY the two isolated HKCU\...\shell\AuraTerm leaf keys.
+    /// Cannot touch any Windows or third-party registry keys.
+    /// </summary>
+    public static void UnregisterExplorerContextMenu()
+    {
+        try { Registry.CurrentUser.DeleteSubKeyTree(ExplorerBgPath, throwOnMissingSubKey: false); } catch { }
+        try { Registry.CurrentUser.DeleteSubKeyTree(ExplorerDirPath, throwOnMissingSubKey: false); } catch { }
     }
 }

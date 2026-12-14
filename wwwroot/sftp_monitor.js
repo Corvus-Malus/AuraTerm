@@ -380,13 +380,35 @@ window.AuraSftpMonitor = (() => {
     if (mon.timer) { clearInterval(mon.timer); mon.timer = null; }
   }
 
+  function ensureMonitorStatusButton() {
+    let btn = document.getElementById('btn-monitor-status');
+    if (btn) return btn;
+    const toolsWrap = document.getElementById('btn-tools-status')?.closest('.tools-menu-wrap');
+    if (!toolsWrap || !toolsWrap.parentElement) return null;
+    btn = document.createElement('button');
+    btn.className = 'status-toggle-btn';
+    btn.id = 'btn-monitor-status';
+    btn.dataset.ico = '📊';
+    btn.style.display = 'none';
+    btn.title = 'Показать и включить мониторинг SSH-сервера';
+    btn.textContent = '📊 Монитор';
+    toolsWrap.insertAdjacentElement('afterend', btn);
+    return btn;
+  }
+
+  function isSshSessionConnected(entry) {
+    return !!(entry && String(entry.protocol || '').toLowerCase() === 'ssh' && entry.status === 'connected');
+  }
+
   function startMonitorLoop() {
     stopMonitorTimer();
     const dock = document.getElementById('monitor-dock');
+    const statusBtn = ensureMonitorStatusButton();
     const entry = mon.sessionId ? app.state.sessions.get(mon.sessionId) : null;
-    const isConnectedSsh = entry && entry.protocol === 'Ssh' && entry.status === 'connected';
+    const isConnectedSsh = isSshSessionConnected(entry);
 
     if (!isConnectedSsh) {
+      if (statusBtn) statusBtn.style.display = 'none';
       if (dock.style.display !== 'none') {
         dock.style.display = 'none';
         setTimeout(() => fitAllVisible && fitAllVisible(), 40);
@@ -394,14 +416,30 @@ window.AuraSftpMonitor = (() => {
       return;
     }
 
-    const wasHidden = dock.style.display === 'none';
-    dock.style.display = '';
-    if (wasHidden) setTimeout(() => fitAllVisible && fitAllVisible(), 40);
     updateMonitorPowerUI();
 
     if (app.state.settings.enableServerMonitoring === false) {
+      if (statusBtn) {
+        statusBtn.style.display = '';
+        statusBtn.style.borderColor = 'var(--accent)';
+        statusBtn.style.color = 'var(--accent)';
+      }
+      if (dock.style.display !== 'none') {
+        mon.expanded = false;
+        const drw = document.getElementById('monitor-drawer');
+        if (drw) drw.style.display = 'none';
+        const ch = document.getElementById('mon-chevron');
+        if (ch) ch.textContent = '▲ Графики';
+        dock.style.display = 'none';
+        setTimeout(() => fitAllVisible && fitAllVisible(), 40);
+      }
       return;
     }
+
+    if (statusBtn) statusBtn.style.display = 'none';
+    const wasHidden = dock.style.display === 'none';
+    dock.style.display = '';
+    if (wasHidden) setTimeout(() => fitAllVisible && fitAllVisible(), 40);
 
     const sec = Math.max(3, parseInt(app.state.settings.monitoringIntervalSec, 10) || 5);
     sampleMonitorOnce();
@@ -487,7 +525,7 @@ window.AuraSftpMonitor = (() => {
   // ==================== SESSION SWITCH & INIT ====================
   function onActiveSessionChanged(sessionId) {
     const entry = sessionId ? app.state.sessions.get(sessionId) : null;
-    const isSshConnected = entry && entry.protocol === 'Ssh' && entry.status === 'connected';
+    const isSshConnected = isSshSessionConnected(entry);
 
     const prevSftpSid = sftp.sessionId;
     sftp.sessionId = isSshConnected ? sessionId : null;
@@ -503,6 +541,8 @@ window.AuraSftpMonitor = (() => {
     } else {
       stopMonitorTimer();
       document.getElementById('monitor-dock').style.display = 'none';
+      const stBtn = document.getElementById('btn-monitor-status');
+      if (stBtn) stBtn.style.display = 'none';
       if (!sftp.sessionId) {
         renderSftpEmpty('Подключитесь по <b>SSH</b>, чтобы просматривать файлы сервера или флешки роутера.');
       }
@@ -604,8 +644,20 @@ window.AuraSftpMonitor = (() => {
       if (chk) chk.checked = next;
       onSaveSettingsCallback();
       startMonitorLoop();
-      app.toast(next ? 'Мониторинг SSH-сервера включён' : 'Мониторинг SSH-сервера выключен (0 нагрузки)', 'info');
+      app.toast(next ? 'Мониторинг SSH-сервера включён' : 'Мониторинг выключен и скрыт (вернуть: кнопка «📊 Монитор» снизу)', 'info');
     };
+
+    const monStatusBtn = ensureMonitorStatusButton();
+    if (monStatusBtn) {
+      monStatusBtn.onclick = () => {
+        app.state.settings.enableServerMonitoring = true;
+        const chk = document.getElementById('set-server-monitoring');
+        if (chk) chk.checked = true;
+        onSaveSettingsCallback();
+        startMonitorLoop();
+        app.toast('Мониторинг SSH-сервера включён', 'info');
+      };
+    }
 
     const monChk = document.getElementById('set-server-monitoring');
     if (monChk) {
@@ -636,6 +688,10 @@ window.AuraSftpMonitor = (() => {
     onTerminalOutput,
     onSftpUploaded,
     refreshMonitoringSettings: startMonitorLoop,
+    toggleMonitoring: () => {
+      const btn = document.getElementById('mon-power-btn');
+      if (btn) btn.click();
+    },
     reloadSftp: () => loadDir(sftp.path, true)
   };
 })();

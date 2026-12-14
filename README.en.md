@@ -45,24 +45,46 @@ All settings, AES-256-GCM encrypted credentials, host bookmarks, subnet rules, m
 
 - **Connection Protocols & Tunneling:** SSH (keys, passwords, **Jump Host / Bastion ProxyJump**, and **SSH Tunnels: Local `-L`, Remote `-R`, Dynamic SOCKS5 `-D`**), Telnet (RFC 854 `CR NUL`, RFC 1143, NAWS, TTYPE, `IAC NOP` Keep-Alive), Windows local shells with quick Shell Picker (PowerShell, CMD, PowerShell 7, Git Bash, WSL via ConPTY), Serial/COM ports, Raw TCP, plus fast external **RDP** (`mstsc.exe`) and **Web** (`http/https`) launch from Quick Connect and bookmarks.
 - **Built-in Engineer Toolkit (`🛠 Tools` & `Ctrl+K`):**
+  - **🌐 Network Diagnostics Suite (4-in-1):** Subnet Scanner (ICMP + Win32 ARP MAC/vendor/DNS + 1-click SSH/Telnet/Web/WoL), Port Scanner with presets & banner grabbing, **Wake-on-LAN** (with saved devices), and **Windows Local TCP/UDP Ports** inspector with PID & process names (0% idle overhead).
   - **🔄 Smart Auto-Reconnect** with live countdown banner and Cancel button (global + per-host override).
-  - **📡 Built-in Mini TFTP & HTTP File Server** — push firmware or pull router/OLT config backups without admin privileges or external Tftpd64.
+  - **📡 Built-in Mini TFTP & HTTP File Server** with auto-stop safety timer — push firmware or pull router/OLT config backups without admin privileges or external Tftpd64.
   - **🔑 SSH Key Manager & 1-Click `ssh-copy-id`** — generate portable `Ed25519` / `RSA 4096` keys in `data/keys/` and deploy `.pub` keys to Linux/VPS hosts in one click.
   - **⚡ Auto-Respond / Expect Triggers** — automatically paginate `--More--`, respond to prompts, or beep/notify on `ERROR` / `FATAL`.
   - **⌨ Floating Compose Bar (`Alt+C`)** — zero-clutter multi-line command composer with history and broadcast to active pane, tab, or all tabs.
   - **📊 Config Diff Viewer** — color-coded diff between active terminal buffers, saved session logs, or local files.
+  - **🗺 Interactive CDP / LLDP Network Topology Map** — opt-in (disabled by default, 0% overhead) switch link visualizer with smooth node dragging, zoom, fullscreen, and SVG export.
+  - **📥 1-Click Migration Importer** — import saved hosts from **PuTTY**, **OpenSSH (`~/.ssh/config`)**, **MobaXterm (`.mxtsessions`)**, and **SecureCRT**.
+  - **🔄 Optional Update Checker** via GitHub Releases (toggleable in Settings → About).
   - **▶ 1-Click Open Bookmark Group** — launch every host inside a folder at once.
-- **Hierarchical Subnet Auto-Login:** configure credentials and a post-login macro once per subnet (`10.0.0.0/16`, `10.0.*.*`, `192.168.1.1-192.168.1.254`) with clean precedence: *manual input → host bookmark → most specific subnet → interactive prompt*, plus a built-in IP Match Tester.
+
+---
+
+## Comparison with Alternatives
+
+| Feature | **AuraTerm (MIT)** | MobaXterm Free | SecureCRT ($100+) | Termius ($10/mo) | PuTTY |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Price & host limit | **Free, Unlimited** | Free (max 12) | Paid | Subscription | Free |
+| 100% Portable, no cloud account | **✅** | ✅ | Partial | ❌ | ✅ |
+| SSH Jump Host & Tunnels (`-L/-R/-D`) | **✅** | ✅ | ✅ | ✅ | Manual |
+| Hierarchical CIDR Subnet Auto-Login | **✅** | ❌ | ❌ | ❌ | ❌ |
+| Context Variables Bar (`{slot}/{port}`) | **✅** | ❌ | ❌ | ❌ | ❌ |
+| SFTP / SCP (+ OpenWrt/BusyBox fallback) | **✅** | ✅ | SecureFX ($) | ✅ | PSCP CLI |
+| Built-in TFTP / HTTP Server | **✅** | Limited | ❌ | ❌ | ❌ |
+| Interactive CDP/LLDP Map & Config Diff | **✅** | ❌ | ❌ | ❌ | ❌ |
+| Import from PuTTY / MobaXterm / SSH / CRT | **✅** | Partial | Partial | Partial | — |
+- **Hierarchical Subnet Auto-Login:** configure credentials and a post-login macro once per subnet (`10.0.0.0/16`, `10.0.*.*`, `192.168.1.1-192.168.1.254`) for **Telnet**, **SSH**, and **RDP** (username auto-fill into `mstsc.exe`) with clean precedence: *manual input → host bookmark → most specific subnet → interactive prompt*, plus a built-in IP Match Tester.
+- **Smart Local Shell Bookmarks & Bookmark-Only Inline Macros:** save PowerShell, CMD, PowerShell 7, Git Bash, or detected WSL distros with a custom working directory and auto-run startup commands, plus author custom **inline macros right inside a bookmark** without cluttering the sidebar.
 - **Workspace Profiles:** isolated sets of bookmarks, subnet rules, and macros per customer, site, or environment (1-click switcher in the bottom-left status bar).
 - **Macros, Snippets, Repeat Timers & Context Variables Bar:**
   - Step-by-step editor (Text, KeyPress, Sleep, WaitForPattern, CallMacro), live recording, collapsible drag-and-drop folders, **Snippet mode** (paste without Enter), **per-macro click mode** (single/double click override), and **Dangerous Macro** confirmation prompts.
   - **Repeat Timer (`⏱`):** schedule repeating macros inside the editor or launch any macro on a one-off timer via the hover clock icon, with a live countdown and instant stop on card re-click or Stop button.
-  - Top **Context Variables Bar** with built-in presets (**EPON / ONU**, **Switch / Network**, **Linux / Docker**) and a visual 1–4 field custom builder (`{key}` placeholders, smart `0/14:38` paste, right-click capture from terminal, per-tab memory).
-- **SFTP / SCP File Browser, Log Search & Lightweight Monitoring:**
-  - Remote file browser for SSH with automatic **Shell + SCP fallback** on minimal OpenWrt / BusyBox devices, Drag & Drop uploads, visual `chmod` editor, and collapsible CPU / RAM / network graphs.
+  - Top **Context Variables Bar** with presets (**EPON / ONU**, **Switch / Network**, **Linux / Docker**) and a visual 1–4 field builder — edit, delete, or drag-reorder any profile (including built-ins, with 1-click restore), `{key}` placeholders, smart `0/14:38` paste, right-click capture from terminal, and per-tab memory.
+- **SFTP / SCP File Browser, Pro Code Editor, Log Search & Lightweight Monitoring:**
+  - Remote file browser for SSH with automatic **Shell + SCP fallback** on minimal OpenWrt / BusyBox devices, Drag & Drop uploads, visual `chmod` editor, **built-in Pro Code Editor** (synchronized line numbers, 10 syntax highlighters, `LF/CRLF` auto-detect & toggle, Search & Replace `Ctrl+F`/`Ctrl+H`, `Ctrl+S`, fullscreen), and auto-hiding CPU / RAM / network graphs.
   - **In-App Session Log Search (`Ctrl+K → Search Logs`):** ANSI-free full-text & Regex search, custom log folder picker, in-app log deletion, syntax highlighting, word wrap, and smart copy.
-- **Polished, Adaptive UI:**
-  - Drag-and-drop tabs, tear-off windows, optional session restore on startup, horizontal/vertical/2×2 split panes, broadcast input, and 1-click terminal copy/export.
+- **Polished, Adaptive UI & Smart Notifications:**
+  - **True Monitor Fullscreen (`F11`)** with hover-reveal top bar, **Stay on Top**, compact single-bar tear-off windows, drag-and-drop/pinned/colored/renamed tabs, split panes, and broadcast input.
+  - **Smart Tabs, Windows Notifications & Explorer Integration:** background task completion badges, native Windows notifications, **Flash Taskbar**, 5 synthesized Bell melodies (repeat/interval/volume), multi-line paste safety guard, and an opt-in zero-admin **"Open in AuraTerm"** Explorer context menu toggle (cleanly removes all HKCU keys when disabled).
   - **35 built-in themes** (28 dark, 7 light) + custom Theme Builder + independent terminal surface color + WCAG auto-contrast accent buttons.
   - **3 UI animation modes** (Full / Subtle / Off), active-tab pulse indicator, **Windows 11 DWM rounded window corners**, Compact Mode, UI scaling (`85%–135%`), and **5 UI languages** (Russian, English, German, Spanish, Chinese) including localized built-in help and modals.
 - **Security & Portability:** local **AES-256-GCM** credential encryption, optional Master Password, selective `.auraterm.json` export/import, and automatic log rotation.

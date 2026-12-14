@@ -56,7 +56,14 @@ public partial class MainWindow : Window
         }
 
         Loaded += MainWindow_Loaded;
-        SourceInitialized += (_, _) => ApplyWindowCornerPreference(_storage.Data.Settings.RoundedWindowCorners);
+        SourceInitialized += (_, _) =>
+        {
+            ApplyWindowCornerPreference(_storage.Data.Settings.RoundedWindowCorners);
+            if (PresentationSource.FromVisual(this) is HwndSource src)
+            {
+                src.AddHook(TrayWndProc);
+            }
+        };
     }
 
     private bool _roundedCorners;
@@ -91,7 +98,7 @@ public partial class MainWindow : Window
                 if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
                 Activate();
                 Topmost = true;
-                Topmost = false;
+                Topmost = _userTopmost;
                 Focus();
             }
             catch { }
@@ -155,6 +162,34 @@ public partial class MainWindow : Window
             {
                 // Safety fallback: reveal UI shortly after navigation even if uiReady was delayed
                 _ = Task.Delay(250).ContinueWith(_ => RevealWebView());
+            };
+
+            core.ProcessFailed += (_, pfArgs) =>
+            {
+                try
+                {
+                    var logPath = Path.Combine(_storage.DataDirectory, "crash.log");
+                    File.AppendAllText(logPath,
+                        $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] WebView2 ProcessFailed: Kind={pfArgs.ProcessFailedKind}, Reason={pfArgs.Reason}, ExitCode={pfArgs.ExitCode}{Environment.NewLine}");
+                }
+                catch { }
+
+                if (pfArgs.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                    pfArgs.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive ||
+                    pfArgs.ProcessFailedKind == CoreWebView2ProcessFailedKind.FrameRenderProcessExited)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        try { WebView.CoreWebView2?.Reload(); } catch { }
+                    });
+                }
+                else if (pfArgs.ProcessFailedKind == CoreWebView2ProcessFailedKind.GpuProcessExited)
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        try { WebView.InvalidateVisual(); } catch { }
+                    });
+                }
             };
 
             string wwwroot = Path.Combine(AppContext.BaseDirectory, "wwwroot");
@@ -250,7 +285,26 @@ public partial class MainWindow : Window
                 WindowState = WindowState.Minimized;
                 break;
             case "maximize":
-                WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+                if (_isFullscreen)
+                {
+                    SetFullscreen(false);
+                }
+                else
+                {
+                    WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+                }
+                break;
+            case "fullscreen:on":
+                Dispatcher.BeginInvoke(() => SetFullscreen(true));
+                break;
+            case "fullscreen:off":
+                Dispatcher.BeginInvoke(() => SetFullscreen(false));
+                break;
+            case "topmost:on":
+                Dispatcher.BeginInvoke(() => { _userTopmost = true; Topmost = true; });
+                break;
+            case "topmost:off":
+                Dispatcher.BeginInvoke(() => { _userTopmost = false; Topmost = false; });
                 break;
             case "close":
                 Close();
@@ -261,6 +315,9 @@ public partial class MainWindow : Window
             case "corners:square":
                 Dispatcher.BeginInvoke(() => ApplyWindowCornerPreference(false));
                 break;
+            case "flashTaskbar":
+                Dispatcher.BeginInvoke(() => FlashTaskbarIfInactive());
+                break;
             case "drag":
                 try
                 {
@@ -270,6 +327,16 @@ public partial class MainWindow : Window
                 }
                 catch { }
                 break;
+            default:
+                if (cmd.StartsWith("notify:", StringComparison.Ordinal))
+                {
+                    var payload = cmd.Substring("notify:".Length);
+                    var sep = payload.IndexOf("||", StringComparison.Ordinal);
+                    var title = sep >= 0 ? payload[..sep] : "AuraTerm";
+                    var body = sep >= 0 ? payload[(sep + 2)..] : payload;
+                    Dispatcher.BeginInvoke(() => ShowSystemNotificationIfInactive(title, body));
+                }
+                break;
         }
     }
 
@@ -278,6 +345,281 @@ public partial class MainWindow : Window
     private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
     private const int DWMWCP_DONOTROUND = 1;
     private const int DWMWCP_ROUND = 2;
+    private const uint FLASHW_ALL = 3;
+    private const uint FLASHW_TIMERNOFG = 12;
+
+    private const int WM_TRAY_NOTIFY = 0x8000 + 42;
+    private const int WM_LBUTTONUP = 0x0202;
+    private const int NIN_BALLOONUSERCLICK = 0x0405;
+    private const uint NIM_ADD = 0x00000000;
+    private const uint NIM_MODIFY = 0x00000001;
+    private const uint NIM_DELETE = 0x00000002;
+    private const uint NIF_MESSAGE = 0x00000001;
+    private const uint NIF_ICON = 0x00000002;
+    private const uint NIF_TIP = 0x00000004;
+    private const uint NIF_INFO = 0x00000010;
+    private const uint NIIF_INFO = 0x00000001;
+    private const uint NIIF_NOSOUND = 0x00000010;
+    private const uint TRAY_ICON_ID = 9042;
+
+    private bool _trayIconActive;
+    private IntPtr _trayHIcon = IntPtr.Zero;
+    private CancellationTokenSource? _trayCleanupCts;
+    private bool _isFullscreen;
+    private bool _userTopmost;
+    private WindowState _preFsState = WindowState.Normal;
+    private Rect _preFsRect = new Rect(100, 100, 1280, 800);
+
+    private const uint MONITOR_DEFAULTTONEAREST = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MONITORINFO
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+    private void SetFullscreen(bool enable)
+    {
+        if (enable == _isFullscreen) return;
+        _isFullscreen = enable;
+        if (enable)
+        {
+            _preFsState = WindowState;
+            if (WindowState == WindowState.Maximized)
+            {
+                _preFsRect = RestoreBounds;
+                WindowState = WindowState.Normal;
+            }
+            else
+            {
+                _preFsRect = new Rect(Left, Top, Width, Height);
+            }
+
+            ResizeMode = ResizeMode.NoResize;
+            RootBorder.BorderThickness = new Thickness(0);
+            RootBorder.CornerRadius = new CornerRadius(0);
+            RootBorder.Padding = new Thickness(0);
+            WebView.Margin = new Thickness(0);
+            ApplyWindowCornerPreference(false);
+
+            var hwnd = new WindowInteropHelper(this).Handle;
+            var hMon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+            if (hMon != IntPtr.Zero && GetMonitorInfo(hMon, ref mi))
+            {
+                var source = PresentationSource.FromVisual(this);
+                double scaleX = source?.CompositionTarget?.TransformFromDevice.M11 ?? 1.0;
+                double scaleY = source?.CompositionTarget?.TransformFromDevice.M22 ?? 1.0;
+                Left = mi.rcMonitor.Left * scaleX;
+                Top = mi.rcMonitor.Top * scaleY;
+                Width = (mi.rcMonitor.Right - mi.rcMonitor.Left) * scaleX;
+                Height = (mi.rcMonitor.Bottom - mi.rcMonitor.Top) * scaleY;
+            }
+            else
+            {
+                Left = 0;
+                Top = 0;
+                Width = SystemParameters.PrimaryScreenWidth;
+                Height = SystemParameters.PrimaryScreenHeight;
+            }
+        }
+        else
+        {
+            ResizeMode = ResizeMode.CanResize;
+            Left = _preFsRect.Left;
+            Top = _preFsRect.Top;
+            Width = Math.Max(MinWidth, _preFsRect.Width);
+            Height = Math.Max(MinHeight, _preFsRect.Height);
+            WindowState = _preFsState;
+            ApplyWindowCornerPreference(_roundedCorners);
+            Window_StateChanged(this, EventArgs.Empty);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FLASHWINFO
+    {
+        public uint cbSize;
+        public IntPtr hwnd;
+        public uint dwFlags;
+        public uint uCount;
+        public uint dwTimeout;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct NOTIFYICONDATA
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public IntPtr hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string szTip;
+        public uint dwState;
+        public uint dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string szInfo;
+        public uint uTimeoutOrVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string szInfoTitle;
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public IntPtr hBalloonIcon;
+    }
+
+    private void FlashTaskbarIfInactive()
+    {
+        try
+        {
+            if (IsActive && WindowState != WindowState.Minimized) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+            var info = new FLASHWINFO
+            {
+                cbSize = (uint)Marshal.SizeOf<FLASHWINFO>(),
+                hwnd = hwnd,
+                dwFlags = FLASHW_ALL | FLASHW_TIMERNOFG,
+                uCount = 5,
+                dwTimeout = 0
+            };
+            FlashWindowEx(ref info);
+        }
+        catch { }
+    }
+
+    private void ShowSystemNotificationIfInactive(string title, string message)
+    {
+        try
+        {
+            if (IsActive && WindowState != WindowState.Minimized) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            if (_trayHIcon == IntPtr.Zero)
+            {
+                try
+                {
+                    var exePath = Environment.ProcessPath;
+                    if (!string.IsNullOrEmpty(exePath))
+                    {
+                        ushort iconIdx = 0;
+                        _trayHIcon = ExtractAssociatedIcon(IntPtr.Zero, exePath, ref iconIdx);
+                    }
+                }
+                catch { }
+            }
+
+            var safeTitle = (title ?? "AuraTerm").Trim();
+            if (safeTitle.Length > 60) safeTitle = safeTitle[..60];
+            var safeMsg = (message ?? "").Trim();
+            if (safeMsg.Length > 240) safeMsg = safeMsg[..240];
+
+            var nid = new NOTIFYICONDATA
+            {
+                cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
+                hWnd = hwnd,
+                uID = TRAY_ICON_ID,
+                uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO,
+                uCallbackMessage = WM_TRAY_NOTIFY,
+                hIcon = _trayHIcon,
+                szTip = "AuraTerm",
+                szInfoTitle = safeTitle,
+                szInfo = safeMsg,
+                dwInfoFlags = NIIF_INFO | NIIF_NOSOUND
+            };
+
+            Shell_NotifyIcon(_trayIconActive ? NIM_MODIFY : NIM_ADD, ref nid);
+            _trayIconActive = true;
+
+            _trayCleanupCts?.Cancel();
+            _trayCleanupCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _trayCleanupCts = cts;
+            _ = Task.Delay(7500, cts.Token).ContinueWith(t =>
+            {
+                if (!t.IsCanceled)
+                {
+                    Dispatcher.BeginInvoke(RemoveSystemTrayIcon);
+                }
+            });
+        }
+        catch { }
+    }
+
+    private void RemoveSystemTrayIcon()
+    {
+        try
+        {
+            if (!_trayIconActive) return;
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                var nid = new NOTIFYICONDATA
+                {
+                    cbSize = (uint)Marshal.SizeOf<NOTIFYICONDATA>(),
+                    hWnd = hwnd,
+                    uID = TRAY_ICON_ID
+                };
+                Shell_NotifyIcon(NIM_DELETE, ref nid);
+            }
+            _trayIconActive = false;
+        }
+        catch { }
+    }
+
+    private IntPtr TrayWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == WM_TRAY_NOTIFY)
+        {
+            int evt = lParam.ToInt32() & 0xFFFF;
+            if (evt == NIN_BALLOONUSERCLICK || evt == WM_LBUTTONUP)
+            {
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+                    Activate();
+                    Topmost = true;
+                    Topmost = _userTopmost;
+                    Focus();
+                    RemoveSystemTrayIcon();
+                });
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool Shell_NotifyIcon(uint dwMessage, ref NOTIFYICONDATA lpData);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern IntPtr ExtractAssociatedIcon(IntPtr hInst, string lpIconPath, ref ushort lpiIcon);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FlashWindowEx(ref FLASHWINFO pwfi);
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
@@ -310,6 +652,7 @@ public partial class MainWindow : Window
 
     private void Window_StateChanged(object? sender, EventArgs e)
     {
+        if (_isFullscreen) return;
         if (WindowState == WindowState.Maximized)
         {
             // Compensate for Windows invisible maximized border while giving WebView full area
@@ -330,6 +673,9 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        try { _trayCleanupCts?.Cancel(); _trayCleanupCts?.Dispose(); } catch { }
+        RemoveSystemTrayIcon();
+        if (_trayHIcon != IntPtr.Zero) { try { DestroyIcon(_trayHIcon); } catch { } _trayHIcon = IntPtr.Zero; }
         try { _uriPipeCts?.Cancel(); _uriPipeCts?.Dispose(); } catch { }
         _fileServer.Dispose();
         _tunnels.Dispose();

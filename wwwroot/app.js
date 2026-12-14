@@ -574,6 +574,7 @@
         <span class="status-dot connecting"></span>
         <span class="pill">${esc((req.protocol || 'Local').toUpperCase())}</span>
         <span class="pane-title">Подключение...</span>
+        <span class="pane-cwd-chip" style="display:none;"></span>
         <span class="pane-auth-badge" style="display:none;"></span>
         <div class="pane-spacer"></div>
         <div class="pane-actions">
@@ -671,17 +672,17 @@
           navigator.clipboard.writeText(sel).catch(() => {});
           term.clearSelection();
         } else {
-          try { const clip = await navigator.clipboard.readText(); if (clip) sendUserInput(sessionId, clip); } catch {}
+          try { const clip = await navigator.clipboard.readText(); if (clip) safePasteText(sessionId, clip); } catch {}
         }
         return;
       }
       if (action === 'paste') {
-        try { const clip = await navigator.clipboard.readText(); if (clip) sendUserInput(sessionId, clip); } catch {}
+        try { const clip = await navigator.clipboard.readText(); if (clip) safePasteText(sessionId, clip); } catch {}
         return;
       }
       if (action === 'pasteSmart') {
         if (!sel) {
-          try { const clip = await navigator.clipboard.readText(); if (clip) sendUserInput(sessionId, clip); } catch {}
+          try { const clip = await navigator.clipboard.readText(); if (clip) safePasteText(sessionId, clip); } catch {}
         } else {
           showContextMenu(clientX, clientY, sessionId);
         }
@@ -735,9 +736,17 @@
     term.attachCustomKeyEventHandler(ev => {
       if (ev.type !== 'keydown') return true;
 
+      if (ev.key === 'F11' && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setFullscreenMode(!isFullscreenMode);
+        return false;
+      }
+
       // Configurable Quick Macro Popup hotkey (layout-independent)
       if (matchesHotkey(ev, 'macroPopup')) {
         ev.preventDefault();
+        ev.stopPropagation();
         openMacroPopup();
         return false;
       }
@@ -768,7 +777,7 @@
       if (shouldPaste) {
         ev.preventDefault();
         navigator.clipboard.readText().then(txt => {
-          if (txt) sendUserInput(sessionId, txt);
+          if (txt) safePasteText(sessionId, txt);
         }).catch(() => {});
         return false;
       }
@@ -776,6 +785,7 @@
       // Universal Command Palette (default Ctrl+K — works on RU & EN layouts!)
       if (matchesHotkey(ev, 'commandPalette')) {
         ev.preventDefault();
+        ev.stopPropagation();
         openCommandPalette();
         return false;
       }
@@ -783,6 +793,7 @@
       // Floating Compose Bar (default Alt+C)
       if (matchesHotkey(ev, 'composeBar')) {
         ev.preventDefault();
+        ev.stopPropagation();
         window.AuraProTools?.toggleComposeBar(appApi);
         return false;
       }
@@ -790,6 +801,7 @@
       // Search inside pane (default Ctrl+F — works on RU & EN layouts!)
       if (matchesHotkey(ev, 'findInPane')) {
         ev.preventDefault();
+        ev.stopPropagation();
         togglePaneSearch(sessionId);
         return false;
       }
@@ -797,26 +809,31 @@
       // Settings / Toggle Sidebar / Tabs / Splits even while focused inside xterm
       if (matchesHotkey(ev, 'settings')) {
         ev.preventDefault();
+        ev.stopPropagation();
         window.AuraModals.openSettingsModal(appApi, 'ui');
         return false;
       }
       if (matchesHotkey(ev, 'toggleSidebar')) {
         ev.preventDefault();
+        ev.stopPropagation();
         document.getElementById('btn-toggle-sidebar')?.click();
         return false;
       }
       if (matchesHotkey(ev, 'newLocalTab')) {
         ev.preventDefault();
+        ev.stopPropagation();
         openConnection({ protocol: 'Local' }, 'tab');
         return false;
       }
       if (matchesHotkey(ev, 'splitH')) {
         ev.preventDefault();
+        ev.stopPropagation();
         openConnection({ protocol: 'Local' }, 'split-h');
         return false;
       }
       if (matchesHotkey(ev, 'splitV')) {
         ev.preventDefault();
+        ev.stopPropagation();
         openConnection({ protocol: 'Local' }, 'split-v');
         return false;
       }
@@ -827,6 +844,7 @@
         const matchedMacro = state.macros.find(m => matchesActiveProfile(m) && m.hotkey && m.hotkey.toLowerCase() === hk.toLowerCase());
         if (matchedMacro) {
           ev.preventDefault();
+          ev.stopPropagation();
           runMacroById(matchedMacro.id);
           return false;
         }
@@ -838,6 +856,11 @@
     // Forward terminal user input to backend (with Broadcast & Macro Recording support!)
     term.onData(data => {
       sendUserInput(sessionId, data);
+    });
+
+    // Terminal BEL (\x07) handler — respects BellMode (off/visual/sound/both) & FlashTaskbar
+    term.onBell(() => {
+      triggerTerminalBell(sessionId, false);
     });
 
     // Sync initial autoscroll button highlight
@@ -895,6 +918,7 @@
     });
     entry.resizeObserver.observe(hostEl);
 
+    entry._createdAt = Date.now();
     state.sessions.set(sessionId, entry);
     return entry;
   }
@@ -978,8 +1002,11 @@
           state.recentHosts = res.recentHosts;
           renderBookmarks();
         }
+        const rdpExtra = (req.protocol === 'Rdp' && res?.username)
+          ? ` (логин: ${res.username}${res.ruleName ? ' · ' + res.ruleName : ''})`
+          : '';
         const label = req.protocol === 'Rdp'
-          ? `🖥 Запущен RDP: ${res?.target || req.host}`
+          ? `🖥 Запущен RDP: ${res?.target || req.host}${rdpExtra}`
           : `🌐 Открыто в браузере: ${res?.target || req.host}`;
         toast(label, 'success');
       } catch (e) {
@@ -1177,6 +1204,8 @@
   function closeTab(tabId) {
     const tab = state.tabs.find(t => t.id === tabId);
     if (!tab) return;
+    if (tab._idleDoneTimer) { clearTimeout(tab._idleDoneTimer); tab._idleDoneTimer = null; }
+    tab._smartState = null;
     const ids = collectLeafIds(tab.tree);
     ids.forEach(id => {
       const entry = state.sessions.get(id);
@@ -1261,11 +1290,100 @@
     const tab = getActiveTab();
     if (tab && tab.activeSessionId === sessionId) {
       document.getElementById('status-session').textContent = `${entry.title} — ${entry.statusMsg}`;
+      const detDot = document.getElementById('det-status-dot');
+      const detProto = document.getElementById('det-proto-pill');
+      const detTitle = document.getElementById('det-sess-title');
+      if (detDot) detDot.className = `status-dot ${entry.status}`;
+      if (detProto) detProto.textContent = String(entry.req?.protocol || 'LOCAL').toUpperCase();
+      if (detTitle) detTitle.textContent = entry.title || 'Терминал';
+    }
+  }
+
+  let isFullscreenMode = false;
+  let isTopmostMode = false;
+  let fsHideTimer = null;
+
+  function renderFullscreenTabs() {
+    const wrap = document.getElementById('fs-tabs-wrap');
+    if (!wrap) return;
+    wrap.innerHTML = state.tabs.map(t => `
+      <button type="button" class="fs-tab-pill ${t.id === state.activeTabId ? 'active' : ''}" data-fs-tab="${esc(t.id)}" title="${esc(t.title)}">
+        ${t.pinned ? '📌 ' : ''}${esc(t.title)}
+      </button>
+    `).join('');
+    wrap.querySelectorAll('[data-fs-tab]').forEach(btn => {
+      btn.onclick = () => {
+        state.activeTabId = btn.dataset.fsTab;
+        renderTabs();
+        renderWorkspace();
+        renderFullscreenTabs();
+      };
+    });
+  }
+
+  function setFullscreenMode(enable) {
+    isFullscreenMode = !!enable;
+    const appEl = document.getElementById('app');
+    if (appEl) appEl.classList.toggle('fullscreen-mode', isFullscreenMode);
+    const tbBtn = document.getElementById('btn-fullscreen');
+    if (tbBtn) tbBtn.classList.toggle('active', isFullscreenMode);
+    const detBtn = document.getElementById('det-fs-btn');
+    if (detBtn) detBtn.classList.toggle('active', isFullscreenMode);
+    const fsBar = document.getElementById('fs-topbar');
+    if (fsBar && !isFullscreenMode) fsBar.classList.remove('visible');
+    fire('windowAction', { command: isFullscreenMode ? 'fullscreen:on' : 'fullscreen:off' });
+    if (isFullscreenMode) {
+      renderFullscreenTabs();
+      toast('Полный экран (наведите на верхний край или нажмите F11 для выхода)', 'info');
+    }
+    setTimeout(() => {
+      try { state.sessions.forEach((_, sid) => fitSession(sid, true)); } catch {}
+    }, 120);
+  }
+
+  function setTopmostMode(enable) {
+    isTopmostMode = !!enable;
+    fire('windowAction', { command: isTopmostMode ? 'topmost:on' : 'topmost:off' });
+    ['btn-topmost', 'det-top-btn', 'fs-top-btn'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('active', isTopmostMode);
+    });
+    toast(isTopmostMode ? '📌 Окно закреплено поверх всех окон' : 'Окно откреплено от верхнего слоя', 'info');
+  }
+
+  function adjustTerminalFontSize(delta) {
+    const cur = parseInt(state.settings.fontSize, 10) || 14;
+    const next = Math.max(9, Math.min(32, cur + delta));
+    if (next === cur) return;
+    state.settings.fontSize = next;
+    state.sessions.forEach((s, sid) => {
+      s.term.options.fontSize = next;
+      fitSession(sid, true);
+    });
+    saveSettingsDebounced();
+    toast(`Размер шрифта: ${next}px`, 'info');
+  }
+
+  async function saveSessionOutputToFile(entry) {
+    if (!entry || !entry.term) return;
+    const txt = extractTerminalText(entry.term, false);
+    if (!txt) { toast('В терминале пока нет текста для сохранения', 'warning'); return; }
+    const safe = (entry.title || 'terminal').replace(/[^a-zA-Z0-9._-]+/g, '_');
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+    try {
+      const res = await rpc('saveTextFile', { content: txt, fileName: `${safe}_${stamp}.txt` });
+      if (res && res.saved) toast(`Вывод сохранён: ${res.filePath}`, 'success');
+    } catch (err) {
+      toast('Ошибка сохранения: ' + err.message, 'error');
     }
   }
 
   function updateTabTitles() {
     state.tabs.forEach(tab => {
+      if (tab.customTitle && tab.customTitle.trim()) {
+        tab.title = tab.customTitle.trim();
+        return;
+      }
       const ids = collectLeafIds(tab.tree);
       const primary = state.sessions.get(tab.activeSessionId) || state.sessions.get(ids[0]);
       tab.title = primary ? primary.title : 'Терминал';
@@ -1284,7 +1402,10 @@
     const connectReq = primary ? { ...primary.req, sessionId: null } : { protocol: 'Local' };
 
     try {
-      await rpc('detachTab', { connectRequest: connectReq, offsetX, offsetY });
+      const detachPayload = { connectRequest: connectReq };
+      if (typeof offsetX === 'number' && !Number.isNaN(offsetX)) detachPayload.offsetX = offsetX;
+      if (typeof offsetY === 'number' && !Number.isNaN(offsetY)) detachPayload.offsetY = offsetY;
+      await rpc('detachTab', detachPayload);
       if (state.tabs.length > 1) {
         closeTab(tabId);
       }
@@ -1296,30 +1417,105 @@
 
   function showTabContextMenu(x, y, tabId) {
     const menu = document.getElementById('context-menu');
-    const tab = state.tabs.find(t => t.id === tabId);
+    const tabIdx = state.tabs.findIndex(t => t.id === tabId);
+    const tab = state.tabs[tabIdx];
     if (!tab) return;
     const primary = state.sessions.get(tab.activeSessionId) || state.sessions.get(collectLeafIds(tab.tree)[0]);
+    const tabColors = ['#4F8CFF', '#34C77B', '#E8B949', '#F2994A', '#F06464', '#B47CFF', '#5AC8FA', '#EC4899'];
+    const leftClosable = state.tabs.slice(0, tabIdx).filter(t => !t.pinned);
+    const rightClosable = state.tabs.slice(tabIdx + 1).filter(t => !t.pinned);
+    const otherClosable = state.tabs.filter(t => t.id !== tabId && !t.pinned);
+
+    const svgIco = body => `<svg class="ctx-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+    const ICO = {
+      rename: svgIco('<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>'),
+      pin: svgIco('<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>'),
+      dup: svgIco('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+      detach: svgIco('<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>'),
+      fs: svgIco('<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/>'),
+      save: svgIco('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>'),
+      zoomIn: svgIco('<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>'),
+      zoomOut: svgIco('<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/>'),
+      close: svgIco('<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>'),
+      left: svgIco('<line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/>'),
+      right: svgIco('<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>'),
+      others: svgIco('<circle cx="12" cy="12" r="9"/><line x1="8" y1="12" x2="16" y2="12"/>'),
+      all: svgIco('<path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/>')
+    };
 
     menu.innerHTML = `
-      <div class="ctx-item" data-tc="detach"><span>↗ Открепить в отдельное окно</span></div>
-      <div class="ctx-item" data-tc="dup"><span>❐ Дублировать вкладку</span></div>
+      <div class="ctx-item" data-tc="rename"><span class="ctx-item-lbl">${ICO.rename}<span>Переименовать вкладку</span></span></div>
+      <div class="ctx-color-row" title="Цвет вкладки">
+        <button type="button" class="ctx-color-dot reset ${!tab.customColor ? 'active' : ''}" data-tc-color="" title="Сбросить цвет">×</button>
+        ${tabColors.map(c => `<button type="button" class="ctx-color-dot ${tab.customColor === c ? 'active' : ''}" data-tc-color="${c}" style="background:${c};" title="${c}"></button>`).join('')}
+      </div>
+      <div class="ctx-item" data-tc="pin"><span class="ctx-item-lbl">${ICO.pin}<span>${tab.pinned ? 'Открепить вкладку' : 'Закрепить вкладку'}</span></span></div>
+      <div class="ctx-item" data-tc="dup"><span class="ctx-item-lbl">${ICO.dup}<span>Дублировать вкладку</span></span></div>
+      <div class="ctx-item" data-tc="detach"><span class="ctx-item-lbl">${ICO.detach}<span>Открепить в отдельное окно</span></span></div>
+      <div class="ctx-item" data-tc="fullscreen"><span class="ctx-item-lbl">${ICO.fs}<span>Полный экран</span></span><span class="ctx-kbd">F11</span></div>
       <div class="ctx-sep"></div>
-      <div class="ctx-item" data-tc="close"><span>✕ Закрыть вкладку</span></div>
-      ${state.tabs.length > 1 ? `<div class="ctx-item" data-tc="close-others"><span>Закрыть остальные вкладки</span></div>` : ''}
+      <div class="ctx-item" data-tc="save"><span class="ctx-item-lbl">${ICO.save}<span>Сохранить вывод терминала</span></span></div>
+      <div class="ctx-item" data-tc="font-inc"><span class="ctx-item-lbl">${ICO.zoomIn}<span>Увеличить шрифт</span></span></div>
+      <div class="ctx-item" data-tc="font-dec"><span class="ctx-item-lbl">${ICO.zoomOut}<span>Уменьшить шрифт</span></span></div>
+      <div class="ctx-sep"></div>
+      ${!tab.pinned ? `<div class="ctx-item danger" data-tc="close"><span class="ctx-item-lbl">${ICO.close}<span>Закрыть вкладку</span></span></div>` : ''}
+      ${leftClosable.length ? `<div class="ctx-item" data-tc="close-left"><span class="ctx-item-lbl">${ICO.left}<span>Закрыть вкладки слева (${leftClosable.length})</span></span></div>` : ''}
+      ${rightClosable.length ? `<div class="ctx-item" data-tc="close-right"><span class="ctx-item-lbl">${ICO.right}<span>Закрыть вкладки справа (${rightClosable.length})</span></span></div>` : ''}
+      ${otherClosable.length ? `<div class="ctx-item" data-tc="close-others"><span class="ctx-item-lbl">${ICO.others}<span>Закрыть остальные (${otherClosable.length})</span></span></div>` : ''}
+      ${state.tabs.length > 1 ? `<div class="ctx-item danger" data-tc="close-all"><span class="ctx-item-lbl">${ICO.all}<span>Закрыть все вкладки</span></span></div>` : ''}
     `;
-    menu.style.left = Math.min(x, window.innerWidth - 230) + 'px';
-    menu.style.top = Math.min(y, window.innerHeight - 190) + 'px';
+    menu.style.left = Math.min(x, window.innerWidth - 255) + 'px';
+    menu.style.top = Math.min(y, Math.max(8, window.innerHeight - 380)) + 'px';
     menu.classList.remove('hidden');
+
+    menu.querySelectorAll('[data-tc-color]').forEach(dot => {
+      dot.onclick = e => {
+        e.stopPropagation();
+        tab.customColor = dot.dataset.tcColor || '';
+        menu.classList.add('hidden');
+        renderTabs();
+      };
+    });
 
     menu.querySelectorAll('.ctx-item').forEach(el => {
       el.onclick = () => {
         menu.classList.add('hidden');
         const act = el.dataset.tc;
-        if (act === 'detach') detachTabToNewWindow(tabId);
-        else if (act === 'dup' && primary) openConnection({ ...primary.req, sessionId: null }, 'tab');
-        else if (act === 'close') closeTab(tabId);
-        else if (act === 'close-others') {
-          state.tabs.filter(t => t.id !== tabId).map(t => t.id).forEach(id => closeTab(id));
+        if (act === 'rename') {
+          window.AuraModals.openTextPromptModal('Переименовать вкладку', 'Новое название (пусто = авто):', tab.customTitle || tab.title, val => {
+            tab.customTitle = (val || '').trim();
+            updateTabTitles();
+          });
+        } else if (act === 'pin') {
+          tab.pinned = !tab.pinned;
+          // Move pinned tabs cleanly to the left
+          state.tabs.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0));
+          renderTabs();
+        } else if (act === 'detach') {
+          detachTabToNewWindow(tabId);
+        } else if (act === 'dup' && primary) {
+          openConnection({ ...primary.req, sessionId: null }, 'tab');
+        } else if (act === 'fullscreen') {
+          state.activeTabId = tabId;
+          renderTabs();
+          renderWorkspace();
+          setFullscreenMode(!isFullscreenMode);
+        } else if (act === 'save' && primary) {
+          saveSessionOutputToFile(primary);
+        } else if (act === 'font-inc') {
+          adjustTerminalFontSize(1);
+        } else if (act === 'font-dec') {
+          adjustTerminalFontSize(-1);
+        } else if (act === 'close') {
+          closeTab(tabId);
+        } else if (act === 'close-left') {
+          leftClosable.map(t => t.id).forEach(id => closeTab(id));
+        } else if (act === 'close-right') {
+          rightClosable.map(t => t.id).forEach(id => closeTab(id));
+        } else if (act === 'close-others') {
+          otherClosable.map(t => t.id).forEach(id => closeTab(id));
+        } else if (act === 'close-all') {
+          state.tabs.filter(t => !t.pinned).map(t => t.id).forEach(id => closeTab(id));
         }
       };
     });
@@ -1494,18 +1690,29 @@
       const ids = collectLeafIds(tab.tree);
       const primary = state.sessions.get(tab.activeSessionId) || state.sessions.get(ids[0]);
       const status = primary ? primary.status : 'connected';
-      const tabColor = resolveSessionColor(primary);
+      const tabColor = tab.customColor || resolveSessionColor(primary);
 
       const el = document.createElement('div');
-      el.className = `tab-item ${tab.id === state.activeTabId ? 'active' : ''} ${tabColor ? 'has-tab-color' : ''}`;
+      el.className = `tab-item ${tab.id === state.activeTabId ? 'active' : ''} ${tabColor ? 'has-tab-color' : ''} ${tab.pinned ? 'pinned' : ''}`;
       if (tabColor) el.style.setProperty('--tab-accent', tabColor);
       el.dataset.tabId = tab.id;
       el.title = 'Перетащите для смены порядка или потяните вниз, чтобы открепить в отдельное окно (ПКМ — меню)';
+      const prog = tab._progress || null;
+      const smartBadge = tab._smartState === 'busy'
+        ? '<span class="tab-smart-badge busy" title="Выполняется задача в фоне">●</span>'
+        : (tab._smartState === 'done' ? '<span class="tab-smart-badge done" title="Задача завершена">✓</span>' : '');
+      const progBar = prog && prog.state > 0
+        ? `<div class="tab-progress-bar ${prog.state === 2 ? 'err' : (prog.state === 4 ? 'warn' : (prog.state === 3 ? 'indet' : ''))}" style="width:${Math.max(4, Math.min(100, prog.pct || 0))}%;"></div>`
+        : '';
+
       el.innerHTML = `
+        ${tab.pinned ? '<span class="tab-pin-ico" title="Закреплённая вкладка">📌</span>' : ''}
         <span class="status-dot ${status}"></span>
         <span class="tab-title">${esc(tab.title)}</span>
+        ${smartBadge}
         ${ids.length > 1 ? `<span class="pill muted">${ids.length}</span>` : ''}
         <button class="tab-close" title="Закрыть вкладку">×</button>
+        ${progBar}
       `;
 
       el.addEventListener('mousedown', e => {
@@ -1533,6 +1740,7 @@
           return;
         }
         state.activeTabId = tab.id;
+        if (tab._smartState === 'done') tab._smartState = null;
         renderTabs();
         renderWorkspace();
       };
@@ -1571,6 +1779,7 @@
       openShellPickerMenu(shellDropBtn);
     };
     strip.appendChild(shellDropBtn);
+    if (isFullscreenMode) renderFullscreenTabs();
 
     // Sync broadcast & layout mode buttons active state
     const activeTab = getActiveTab();
@@ -1766,12 +1975,14 @@
       { proto: 'RawTcp', label: 'Raw TCP', defPort: port || 80, match: '' }
     ];
 
-    // Query live auto-login matches for Telnet and SSH
-    for (const opt of options.slice(0, 2)) {
+    // Query live auto-login matches for Telnet, SSH, and RDP
+    for (const opt of options.slice(0, 3)) {
       try {
         const m = await rpc('testSubnetMatch', { host, protocol: opt.proto });
-        if (m.source === 'Bookmark') opt.match = `★ Закладка «${m.ruleName}» (${m.username})`;
-        else if (m.source === 'SubnetRule') opt.match = `✓ Автологин: ${m.matchedPattern} (${m.username})`;
+        if (m.source === 'Bookmark' && m.username) opt.match = `★ Закладка «${m.ruleName}» (${m.username})`;
+        else if (m.source === 'SubnetRule' && m.username) opt.match = opt.proto === 'Rdp'
+          ? `✓ Логин RDP: ${m.matchedPattern} (${m.username})`
+          : `✓ Автологин: ${m.matchedPattern} (${m.username})`;
       } catch {}
     }
 
@@ -1986,9 +2197,12 @@
         </div>
         ${b.notes ? `<div class="list-card-desc">${esc(b.notes)}</div>` : ''}
         <div class="list-card-sub">
-          <span class="pill">${esc(b.protocol)}</span>
-          <span>${esc(b.host)}${b.port ? ':' + b.port : ''}</span>
+          <span class="pill">${esc(b.protocol === 'Local' ? 'Shell' : b.protocol)}</span>
+          <span>${b.protocol === 'Local'
+            ? esc(b.workingDirectory ? b.workingDirectory.replace(/^.*[\\/]/, '📂 ') : (b.shellCommand || b.host || 'Shell'))
+            : `${esc(b.host)}${b.port ? ':' + b.port : ''}`}</span>
           ${b.username ? `<span class="pill green">${esc(b.username)}</span>` : ''}
+          ${b.startupCommands && b.startupCommands.trim() ? `<span class="pill" title="Команды при старте">⚡</span>` : ''}
           ${(() => {
             if (!b.jumpHostBookmarkId) return '';
             const jb = (state.bookmarks || []).find(x => x.id === b.jumpHostBookmarkId);
@@ -1996,6 +2210,10 @@
           })()}
           ${(() => {
             if (!b.postLoginMacroId) return '';
+            if (b.postLoginMacroId === '__inline__') {
+              const cnt = Array.isArray(b.inlinePostLoginMacroSteps) ? b.inlinePostLoginMacroSteps.length : 0;
+              return cnt ? `<span class="pill" title="Внутренний кастомный макрос закладки (${cnt} шагов)">✨ Макрос (${cnt})</span>` : '';
+            }
             const m = state.macros.find(x => x.id === b.postLoginMacroId);
             return m ? `<span class="pill">▶ ${esc(m.name)}</span>` : '';
           })()}
@@ -2224,7 +2442,7 @@
           const runOpen = async () => {
             for (const bm of targets) {
               try {
-                await openConnection({ bookmarkId: bm.id, protocol: bm.protocol, host: bm.host, port: bm.port }, 'tab');
+                await openConnection({ bookmarkId: bm.id, protocol: bm.protocol, host: bm.host, port: bm.port, shellCommand: bm.shellCommand, workingDirectory: bm.workingDirectory, startupCommands: bm.startupCommands }, 'tab');
               } catch {}
             }
             toast(`Открыто подключений из «${folderName}»: ${targets.length}`, 'success');
@@ -2347,12 +2565,12 @@
       const bm = state.bookmarks.find(b => b.id === id);
       card.onclick = () => {
         triggerBookmarkFlash(id);
-        openConnection({ bookmarkId: id, protocol: bm.protocol, host: bm.host, port: bm.port }, 'tab');
+        openConnection({ bookmarkId: id, protocol: bm.protocol, host: bm.host, port: bm.port, shellCommand: bm.shellCommand, workingDirectory: bm.workingDirectory, startupCommands: bm.startupCommands }, 'tab');
       };
       card.querySelector('[data-bm-act="split"]').onclick = e => {
         e.stopPropagation();
         triggerBookmarkFlash(id);
-        openConnection({ bookmarkId: id, protocol: bm.protocol, host: bm.host, port: bm.port }, 'split-h');
+        openConnection({ bookmarkId: id, protocol: bm.protocol, host: bm.host, port: bm.port, shellCommand: bm.shellCommand, workingDirectory: bm.workingDirectory, startupCommands: bm.startupCommands }, 'split-h');
       };
       card.querySelector('[data-bm-act="edit"]').onclick = e => {
         e.stopPropagation();
@@ -3457,7 +3675,7 @@
           color: b.color || '',
           title: b.name,
           sub: `${b.protocol} ${b.host}${b.port ? ':' + b.port : ''}`,
-          run: () => openConnection({ bookmarkId: b.id, protocol: b.protocol, host: b.host, port: b.port }, 'tab')
+          run: () => openConnection({ bookmarkId: b.id, protocol: b.protocol, host: b.host, port: b.port, shellCommand: b.shellCommand, workingDirectory: b.workingDirectory, startupCommands: b.startupCommands }, 'tab')
         }))
       });
     }
@@ -3493,10 +3711,16 @@
       { icon: '🔑', title: 'Менеджер SSH-ключей и ssh-copy-id', sub: 'Генерация Ed25519/RSA и установка на сервер', run: () => window.AuraProTools?.openSshKeysModal(appApi) },
       { icon: '⚡', title: 'Умные триггеры-реакции (Auto-Respond / Expect)', sub: 'Авто-пробел --More--, автоответы и оповещения', run: () => window.AuraProTools?.openAutoRespondModal(appApi) },
       { icon: '📊', title: 'Сравнение конфигов (Config Diff)', sub: 'Сравнение двух выводов, логов или файлов', run: () => window.AuraProTools?.openConfigDiffModal(appApi) },
+      { icon: '🗺', title: 'Карта сети (CDP / LLDP)', sub: 'Интерактивная топология коммутаторов и роутеров', run: () => window.AuraProTools?.openTopologyModal(appApi) },
+      { icon: '🌐', title: 'Сетевая диагностика (Сканер сети / Порты / WoL)', sub: 'Сканер подсети, TCP-порты, Wake-on-LAN и локальные порты Windows', run: () => window.AuraProTools?.openNetworkDiagnosticsModal(appApi) },
+      { icon: '📥', title: 'Импорт сессий (PuTTY / MobaXterm / SSH / SecureCRT)', sub: 'Перенос хостов из других терминалов', run: () => window.AuraProTools?.openCompetitorImportModal(appApi) },
+      { icon: '🔄', title: 'Проверить обновления AuraTerm', sub: 'GitHub Releases', run: () => window.AuraProTools?.checkForUpdates(appApi, false) },
       { icon: '📤', title: 'Экспорт / Импорт данных и сброс', sub: 'Портативность', run: () => window.AuraModals.openSettingsModal(appApi, 'security') },
       { icon: '🎨', title: 'Создать свою тему (Конструктор)', sub: 'Темы', run: () => window.AuraModals.openThemeBuilderModal(appApi, null) },
       { icon: '◫', title: 'Разделить экран по вертикали (2 окна рядом)', sub: 'Макет', run: () => document.getElementById('btn-split-h')?.click() },
       { icon: '⊞', title: 'Сетка 2×2', sub: 'Макет', run: () => document.getElementById('btn-split-grid')?.click() },
+      { icon: '⛶', title: 'Полный экран на весь монитор (F11)', sub: 'Окно', run: () => setFullscreenMode(!isFullscreenMode) },
+      { icon: '📌', title: 'Поверх всех окон (Stay on top)', sub: 'Окно', run: () => setTopmostMode(!isTopmostMode) },
       { icon: '📡', title: 'Включить / выключить вещание ввода', sub: 'Во все окна вкладки', run: () => document.getElementById('btn-broadcast')?.click() }
     ].filter(a => !q || a.title.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q));
 
@@ -3615,7 +3839,7 @@
         } else if (c === 'paste') {
           try {
             const txt = await navigator.clipboard.readText();
-            if (txt) sendUserInput(sessionId, txt);
+            if (txt) safePasteText(sessionId, txt);
           } catch {}
         } else if (c === 'macro') openMacroPopup();
         else if (c === 'clear') entry?.term.clear();
@@ -3716,9 +3940,12 @@
     renderSubnets();
     renderMacros();
     renderThemes();
+    if (data.appVersion) state.appVersion = data.appVersion;
+    if (typeof data.explorerMenuRegistered === 'boolean') state.explorerMenuRegistered = data.explorerMenuRegistered;
     updateTunnelStatusPill();
     window.AuraProTools?.compileAutoRespondRules(state.settings);
     window.AuraProTools?.updateToolsStatusDot(appApi);
+    window.AuraProTools?.initAutoUpdateCheck(appApi);
     if (state.tabs.length) renderTabs();
     const testerIpEl = document.getElementById('tester-ip');
     if (testerIpEl && testerIpEl.value.trim()) {
@@ -3768,11 +3995,18 @@
         }
         window.AuraSftpMonitor?.onTerminalOutput(msg.payload.sessionId, msg.payload.data);
         window.AuraProTools?.evaluateAutoRespond(msg.payload.sessionId, msg.payload.data, appApi);
+        window.AuraProTools?.feedTopologyOutput(msg.payload.sessionId, msg.payload.data, appApi);
+        trackSmartTabActivity(msg.payload.sessionId, msg.payload.data);
         return;
       }
 
       if (msg.type === 'fileServerStatus') {
         window.AuraProTools?.onFileServerStatusEvent(msg.payload, appApi);
+        return;
+      }
+
+      if (msg.type === 'netDiagEvent') {
+        window.AuraProTools?.onNetDiagEvent(msg.payload);
         return;
       }
 
@@ -3861,6 +4095,17 @@
           }
         }
       }
+
+      if (msg.type === 'externalUri' && msg.payload) {
+        const u = msg.payload;
+        if (u.mode === 'Local' && u.workingDirectory) {
+          openConnection({
+            protocol: 'Local',
+            shellCommand: state.settings.defaultShell || null,
+            workingDirectory: u.workingDirectory
+          }, 'tab');
+        }
+      }
     });
   }
 
@@ -3870,6 +4115,71 @@
     document.getElementById('win-min').onclick = () => fire('windowAction', { command: 'minimize' });
     document.getElementById('win-max').onclick = () => fire('windowAction', { command: 'maximize' });
     document.getElementById('win-close').onclick = () => fire('windowAction', { command: 'close' });
+    const btnTopmost = document.getElementById('btn-topmost');
+    if (btnTopmost) btnTopmost.onclick = () => setTopmostMode(!isTopmostMode);
+    const btnFullscreen = document.getElementById('btn-fullscreen');
+    if (btnFullscreen) btnFullscreen.onclick = () => setFullscreenMode(!isFullscreenMode);
+
+    // Detached window toolbar controls
+    const getActiveEntry = () => {
+      const t = getActiveTab();
+      return t ? state.sessions.get(t.activeSessionId) : null;
+    };
+    const detFindBtn = document.getElementById('det-find-btn');
+    if (detFindBtn) detFindBtn.onclick = () => {
+      const entry = getActiveEntry();
+      entry?.wrapperEl?.querySelector('[data-act="search"]')?.click();
+    };
+    const detReconnBtn = document.getElementById('det-reconn-btn');
+    if (detReconnBtn) detReconnBtn.onclick = () => {
+      const entry = getActiveEntry();
+      entry?.wrapperEl?.querySelector('[data-act="reconnect"]')?.click();
+    };
+    const detFsBtn = document.getElementById('det-fs-btn');
+    if (detFsBtn) detFsBtn.onclick = () => setFullscreenMode(!isFullscreenMode);
+    const detTopBtn = document.getElementById('det-top-btn');
+    if (detTopBtn) detTopBtn.onclick = () => setTopmostMode(!isTopmostMode);
+    const detDupBtn = document.getElementById('det-dup-btn');
+    if (detDupBtn) detDupBtn.onclick = () => {
+      const entry = getActiveEntry();
+      const req = entry ? { ...entry.req, sessionId: null } : { protocol: 'Local' };
+      rpc('detachTab', { connectRequest: req }).catch(() => {});
+    };
+    const detFontDec = document.getElementById('det-font-dec');
+    if (detFontDec) detFontDec.onclick = () => adjustTerminalFontSize(-1);
+    const detFontInc = document.getElementById('det-font-inc');
+    if (detFontInc) detFontInc.onclick = () => adjustTerminalFontSize(1);
+    const detSaveBtn = document.getElementById('det-save-btn');
+    if (detSaveBtn) detSaveBtn.onclick = () => saveSessionOutputToFile(getActiveEntry());
+
+    // Fullscreen hover-reveal top bar
+    const fsZone = document.getElementById('fs-hover-zone');
+    const fsBar = document.getElementById('fs-topbar');
+    const showFsBar = () => {
+      if (!isFullscreenMode || !fsBar) return;
+      clearTimeout(fsHideTimer);
+      renderFullscreenTabs();
+      fsBar.classList.add('visible');
+    };
+    const hideFsBarSoon = () => {
+      clearTimeout(fsHideTimer);
+      fsHideTimer = setTimeout(() => { if (fsBar) fsBar.classList.remove('visible'); }, 260);
+    };
+    if (fsZone) fsZone.addEventListener('mouseenter', showFsBar);
+    if (fsBar) {
+      fsBar.addEventListener('mouseenter', showFsBar);
+      fsBar.addEventListener('mouseleave', hideFsBarSoon);
+    }
+    const fsExitBtn = document.getElementById('fs-exit-btn');
+    if (fsExitBtn) fsExitBtn.onclick = () => setFullscreenMode(false);
+    const fsTopBtn = document.getElementById('fs-top-btn');
+    if (fsTopBtn) fsTopBtn.onclick = () => setTopmostMode(!isTopmostMode);
+    const fsFontDec = document.getElementById('fs-font-dec');
+    if (fsFontDec) fsFontDec.onclick = () => adjustTerminalFontSize(-1);
+    const fsFontInc = document.getElementById('fs-font-inc');
+    if (fsFontInc) fsFontInc.onclick = () => adjustTerminalFontSize(1);
+    const fsSaveBtn = document.getElementById('fs-save-btn');
+    if (fsSaveBtn) fsSaveBtn.onclick = () => saveSessionOutputToFile(getActiveEntry());
 
     // Allow dragging the window from ANY non-interactive area of the top titlebar OR empty tab-strip space
     const NO_DRAG_SEL = 'button, input, select, textarea, a, .tab-item, .quick-connect-bar, .exp-onu-bar, .qc-ask-popover';
@@ -4076,6 +4386,11 @@
       }
     });
     document.addEventListener('keydown', e => {
+      if (e.key === 'F11' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        e.preventDefault();
+        setFullscreenMode(!isFullscreenMode);
+        return;
+      }
       if (e.key === 'Escape' && qcProtoMenu && qcProtoMenu.style.display !== 'none') closeQcProtoMenu();
     });
 
@@ -4504,7 +4819,7 @@
 
     // Global hotkeys (physical e.code — works on RU, EN, and any layout!)
     window.addEventListener('keydown', e => {
-      if (window.__auratermRecordingHotkey) return;
+      if (window.__auratermRecordingHotkey || e.defaultPrevented) return;
 
       if (matchesHotkey(e, 'commandPalette')) {
         e.preventDefault();
@@ -4697,6 +5012,348 @@
     return matchesHotkey(ev, 'macroPopup');
   }
 
+  // ==================== SMART TABS, LIVE CWD & MULTI-LINE PASTE GUARD ====================
+  function isSmartTabsEnabled() {
+    try {
+      const v = localStorage.getItem('auraterm_smart_tabs');
+      if (v !== null) return v === '1';
+    } catch {}
+    return state.settings.smartTabNotifications !== false;
+  }
+
+  function isMultiLinePasteGuardEnabled() {
+    try {
+      const v = localStorage.getItem('auraterm_warn_multiline_paste');
+      if (v !== null) return v === '1';
+    } catch {}
+    return state.settings.warnMultiLinePaste !== false;
+  }
+
+  function safePasteText(sessionId, text) {
+    if (!text) return;
+    const normalized = String(text);
+    // Warn on ANY newline (including trailing Enter!), because a trailing newline executes the command immediately!
+    const hasNewline = /[\r\n]/.test(normalized);
+    if (!hasNewline || !isMultiLinePasteGuardEnabled() || !window.AuraModals?.showSubModal) {
+      sendUserInput(sessionId, normalized);
+      return;
+    }
+
+    const lines = normalized.replace(/\r\n/g, '\n').split('\n');
+    const preview = lines.slice(0, 12).join('\n') + (lines.length > 12 ? `\n… (ещё ${lines.length - 12} строк)` : '');
+    window.AuraModals.showSubModal(`
+      <div class="modal-header">
+        <div class="modal-title">⚠ Осторожная вставка (${lines.length} строк)</div>
+        <button class="mini-btn" id="mlp-close">✕</button>
+      </div>
+      <div class="modal-body" style="gap:10px;">
+        <div style="font-size:12px;color:var(--text-muted);">Буфер обмена содержит переносы строк — команды могут выполниться в терминале сразу после вставки:</div>
+        <pre class="input mono" style="max-height:190px;overflow:auto;padding:8px 10px;font-size:11.5px;margin:0;white-space:pre-wrap;word-break:break-all;">${esc(preview)}</pre>
+        <label class="checkbox-row" style="font-size:11.5px;color:var(--text-muted);">
+          <input type="checkbox" id="mlp-dont-ask" />
+          Больше не предупреждать при многострочной вставке
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" id="mlp-cancel">Отмена</button>
+        <button class="btn btn-primary" id="mlp-ok">Вставить (${lines.length} строк)</button>
+      </div>
+    `, { width: '540px' });
+
+    const close = () => {
+      window.AuraModals.closeSubModal();
+      state.sessions.get(sessionId)?.term?.focus();
+    };
+    document.getElementById('mlp-close').onclick = close;
+    document.getElementById('mlp-cancel').onclick = close;
+    document.getElementById('mlp-ok').onclick = () => {
+      if (document.getElementById('mlp-dont-ask')?.checked) {
+        state.settings.warnMultiLinePaste = false;
+        try { localStorage.setItem('auraterm_warn_multiline_paste', '0'); } catch {}
+      }
+      window.AuraModals.closeSubModal();
+      sendUserInput(sessionId, normalized);
+      state.sessions.get(sessionId)?.term?.focus();
+    };
+  }
+
+  function getBellMode() {
+    try {
+      const v = localStorage.getItem('auraterm_bell_mode');
+      if (v) return v;
+    } catch {}
+    return state.settings.bellMode || 'visual';
+  }
+
+  function getBellSound() {
+    try {
+      const v = localStorage.getItem('auraterm_bell_sound');
+      if (v) return v;
+    } catch {}
+    return state.settings.bellSound || 'chime';
+  }
+
+  function getBellVolume() {
+    try {
+      const v = parseInt(localStorage.getItem('auraterm_bell_volume') || '', 10);
+      if (!isNaN(v)) return Math.max(10, Math.min(100, v));
+    } catch {}
+    const sv = parseInt(state.settings.bellVolume, 10);
+    return !isNaN(sv) ? Math.max(10, Math.min(100, sv)) : 50;
+  }
+
+  function getBellRepeat() {
+    try {
+      const v = parseInt(localStorage.getItem('auraterm_bell_repeat') || '', 10);
+      if (!isNaN(v)) return Math.max(1, Math.min(5, v));
+    } catch {}
+    const sv = parseInt(state.settings.bellRepeat, 10);
+    return !isNaN(sv) ? Math.max(1, Math.min(5, sv)) : 1;
+  }
+
+  function getBellIntervalMs() {
+    try {
+      const v = parseInt(localStorage.getItem('auraterm_bell_interval') || '', 10);
+      if (!isNaN(v)) return Math.max(200, Math.min(5000, v));
+    } catch {}
+    const sv = parseInt(state.settings.bellIntervalMs, 10);
+    return !isNaN(sv) ? Math.max(200, Math.min(5000, sv)) : 600;
+  }
+
+  function isFlashTaskbarEnabled() {
+    try {
+      const v = localStorage.getItem('auraterm_flash_taskbar');
+      if (v !== null) return v === '1';
+    } catch {}
+    return state.settings.flashTaskbar !== false;
+  }
+
+  let activeBellTimers = [];
+  function stopBellSeries() {
+    activeBellTimers.forEach(t => clearTimeout(t));
+    activeBellTimers = [];
+  }
+
+  function playSingleBellTone(isDone = false, sound = null, volumePct = null) {
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      const ctx = new Ctx();
+      const preset = sound || getBellSound();
+      const vol = (volumePct != null ? volumePct : getBellVolume()) / 100;
+      const baseGain = Math.max(0.01, Math.min(0.45, vol * 0.24));
+      const now = ctx.currentTime;
+
+      const playNote = (type, freq, startOffset, dur, gainMul = 1.0, freqEnd = null) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now + startOffset);
+        if (freqEnd) osc.frequency.exponentialRampToValueAtTime(freqEnd, now + startOffset + dur);
+        g.gain.setValueAtTime(0.0001, now + startOffset);
+        g.gain.linearRampToValueAtTime(baseGain * gainMul, now + startOffset + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + dur);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + startOffset);
+        osc.stop(now + startOffset + dur + 0.02);
+      };
+
+      let totalMs = 340;
+      if (preset === 'crystal') {
+        playNote('sine', isDone ? 1046.5 : 880, 0, 0.28, 0.9);
+        playNote('triangle', isDone ? 2093 : 1760, 0.02, 0.24, 0.35);
+        if (isDone) playNote('sine', 1318.5, 0.09, 0.3, 0.85);
+        totalMs = 460;
+      } else if (preset === 'radar') {
+        playNote('sine', 523.25, 0, 0.13, 0.85);
+        playNote('sine', 659.25, 0.09, 0.14, 0.9);
+        if (isDone) playNote('sine', 783.99, 0.18, 0.22, 1.0);
+        totalMs = 480;
+      } else if (preset === 'retro') {
+        playNote('square', isDone ? 880 : 750, 0, 0.08, 0.45);
+        if (isDone) playNote('square', 1175, 0.10, 0.10, 0.45);
+        totalMs = 280;
+      } else if (preset === 'sonar') {
+        playNote('sine', isDone ? 440 : 392, 0, 0.36, 1.0, isDone ? 587 : 360);
+        playNote('sine', isDone ? 880 : 784, 0.01, 0.26, 0.3);
+        totalMs = 440;
+      } else {
+        // Default: chime (мягкий дзынь)
+        playNote('sine', isDone ? 740 : 620, 0, 0.14, 0.9);
+        if (isDone) playNote('sine', 988, 0.08, 0.22, 0.95);
+        totalMs = 360;
+      }
+      setTimeout(() => ctx.close().catch(() => {}), totalMs);
+    } catch {}
+  }
+
+  function playBellChime(isDone = false, opts = null) {
+    stopBellSeries();
+    const sound = opts?.sound || getBellSound();
+    const vol = opts?.volume != null ? opts.volume : getBellVolume();
+    const repeat = opts?.repeat != null ? opts.repeat : (isDone ? getBellRepeat() : 1);
+    const intervalMs = opts?.intervalMs != null ? opts.intervalMs : getBellIntervalMs();
+
+    playSingleBellTone(isDone, sound, vol);
+    for (let i = 1; i < repeat; i++) {
+      const tid = setTimeout(() => {
+        playSingleBellTone(isDone, sound, vol);
+      }, i * intervalMs);
+      activeBellTimers.push(tid);
+    }
+  }
+
+  let lastBellAt = 0;
+  function triggerTerminalBell(sessionId, isTaskDone = false) {
+    const now = Date.now();
+    if (!isTaskDone && now - lastBellAt < 350) return;
+    lastBellAt = now;
+
+    const mode = getBellMode();
+    if (mode === 'visual' || mode === 'both') {
+      const entry = state.sessions.get(sessionId);
+      if (entry?.wrapperEl) {
+        entry.wrapperEl.classList.remove('bell-flash');
+        void entry.wrapperEl.offsetWidth;
+        entry.wrapperEl.classList.add('bell-flash');
+        setTimeout(() => entry.wrapperEl?.classList.remove('bell-flash'), 450);
+      }
+    }
+    if (mode === 'sound' || mode === 'both') {
+      playBellChime(isTaskDone);
+    }
+    if (isFlashTaskbarEnabled()) {
+      // MainWindow.xaml.cs checks native WPF IsActive so it reliably flashes whenever AuraTerm is minimized or unfocused
+      fire('windowAction', { command: 'flashTaskbar' });
+    }
+  }
+
+  function getNotifyScope() {
+    try {
+      const v = localStorage.getItem('auraterm_notify_scope');
+      if (v) return v;
+    } catch {}
+    return state.settings.smartNotifyScope || 'system';
+  }
+
+  function showSmartCompletionToast(tab) {
+    const scope = getNotifyScope();
+    if (scope === 'system') {
+      fire('windowAction', { command: `notify:AuraTerm — Задача завершена||${tab.title}` });
+    }
+    if (scope === 'badge') return;
+    const box = document.getElementById('toast-container');
+    if (!box) return;
+    const el = document.createElement('div');
+    el.className = 'toast smart-done';
+    el.innerHTML = `<span style="font-weight:600;color:var(--success);">✓ Задача завершена</span> · <span style="opacity:.9;">${esc(tab.title)}</span> <span style="font-size:10.5px;opacity:.65;margin-left:4px;">(нажмите для перехода)</span>`;
+    el.onclick = () => {
+      state.activeTabId = tab.id;
+      tab._smartState = null;
+      renderTabs();
+      renderWorkspace();
+      el.remove();
+    };
+    box.appendChild(el);
+    setTimeout(() => {
+      el.style.opacity = '0';
+      el.style.transition = 'opacity 0.3s ease';
+      setTimeout(() => el.remove(), 320);
+    }, 4500);
+  }
+
+  function trackSmartTabActivity(sessionId, rawChunk) {
+    if (!rawChunk) return;
+    const entry = state.sessions.get(sessionId);
+    const tab = state.tabs.find(t => collectLeafIds(t.tree).includes(sessionId));
+    if (!entry || !tab) return;
+
+    // 1. Live Current Working Directory (OSC 7 / Windows & Linux prompts)
+    const clean = rawChunk.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '');
+    let cwd = null;
+    const osc7 = rawChunk.match(/\x1b\]7;file:\/\/[^\/]*([^\x07\x1b]+)(?:\x07|\x1b\\)/);
+    if (osc7) {
+      try { cwd = decodeURIComponent(osc7[1]).replace(/^\/([A-Za-z]:)/, '$1'); } catch {}
+    } else {
+      const mWin = clean.match(/(?:^|\r|\n)(?:PS\s+)?([A-Za-z]:\\[^>\r\n]{0,120})>\s*$/);
+      if (mWin) cwd = mWin[1].trim();
+      else {
+        const mNix = clean.match(/(?:^|\r|\n)[a-zA-Z0-9._-]+@[a-zA-Z0-9._-]+:([~\/][^$#\r\n]{0,100})[$#]\s*$/);
+        if (mNix) cwd = mNix[1].trim();
+      }
+    }
+    if (cwd && entry._cwd !== cwd) {
+      entry._cwd = cwd;
+      const chip = entry.wrapperEl?.querySelector('.pane-cwd-chip');
+      if (chip) {
+        const shortCwd = cwd.length > 34 ? '…' + cwd.slice(-32) : cwd;
+        chip.textContent = '📂 ' + shortCwd;
+        chip.title = 'Текущий каталог: ' + cwd;
+        chip.style.display = '';
+      }
+    }
+
+    // 2. OSC 9;4 standard progress bar sequence (winget, apt, npm, Windows Terminal compatible)
+    const oscProg = rawChunk.match(/\x1b\]9;4;(\d)(?:;(\d+))?(?:\x07|\x1b\\)/);
+    if (oscProg) {
+      const pState = parseInt(oscProg[1], 10) || 0;
+      const pPct = parseInt(oscProg[2] || '0', 10) || 0;
+      tab._progress = pState === 0 ? null : { state: pState, pct: pPct };
+      renderTabs();
+    }
+
+    // 3. Background tab OR minimized/unfocused window activity & completion alerts (Smart Tabs)
+    if (!isSmartTabsEnabled()) return;
+    // Ignore initial shell/SSH login banner during the first 4s after opening or detaching a session
+    if (Date.now() - (entry._createdAt || 0) < 4000) return;
+    const isWindowAway = document.hidden || !document.hasFocus();
+    const isBackground = (tab.id !== state.activeTabId) || isWindowAway;
+    if (!isBackground) {
+      tab._bgBytes = 0;
+      tab._bgChunks = 0;
+      if (tab._idleDoneTimer) { clearTimeout(tab._idleDoneTimer); tab._idleDoneTimer = null; }
+      return;
+    }
+
+    tab._bgChunks = (tab._bgChunks || 0) + 1;
+    tab._bgBytes = (tab._bgBytes || 0) + clean.length;
+    if (tab._bgChunks >= 3 || tab._bgBytes >= 180) {
+      if (tab._smartState !== 'busy') {
+        tab._smartState = 'busy';
+        renderTabs();
+      }
+      if (tab._idleDoneTimer) clearTimeout(tab._idleDoneTimer);
+      tab._idleDoneTimer = setTimeout(() => {
+        tab._idleDoneTimer = null;
+        if (!state.tabs.includes(tab)) return;
+        const stillAway = (tab.id !== state.activeTabId) || document.hidden || !document.hasFocus();
+        if (stillAway && tab._smartState === 'busy') {
+          tab._smartState = 'done';
+          tab._bgBytes = 0;
+          tab._bgChunks = 0;
+          renderTabs();
+          showSmartCompletionToast(tab);
+          triggerTerminalBell(sessionId, true);
+        }
+      }, 3500);
+    }
+  }
+
+  window.addEventListener('focus', () => {
+    stopBellSeries();
+    const activeTab = getActiveTab();
+    if (activeTab) {
+      if (activeTab._idleDoneTimer) { clearTimeout(activeTab._idleDoneTimer); activeTab._idleDoneTimer = null; }
+      activeTab._bgBytes = 0;
+      activeTab._bgChunks = 0;
+      if (activeTab._smartState === 'done' || activeTab._smartState === 'busy') {
+        activeTab._smartState = null;
+        renderTabs();
+      }
+    }
+  });
+
   function updateTunnelStatusPill() {
     const btn = document.getElementById('btn-tunnels-status');
     if (!btn) return;
@@ -4815,6 +5472,8 @@
   }
 
   appApi.snapshotOpenTabs = snapshotOpenTabs;
+  appApi.playBellChime = playBellChime;
+  appApi.stopBellSeries = stopBellSeries;
 
   // ==================== BOOTSTRAP ====================
   async function boot() {
@@ -4837,8 +5496,11 @@
       fire('windowAction', { command: 'uiReady' });
       if (!res.locked && state.tabs.length === 0) {
         const hasExplicitInit = !!(res.initialConnect && res.initialConnect.protocol);
+        const initCwd = (res.initialUri && res.initialUri.mode === 'Local' && res.initialUri.workingDirectory)
+          ? res.initialUri.workingDirectory
+          : null;
         let restored = false;
-        if (!hasExplicitInit && !res.isDetachedWindow && state.settings.restoreSessionOnStart) {
+        if (!hasExplicitInit && !initCwd && !res.isDetachedWindow && state.settings.restoreSessionOnStart) {
           let saved = Array.isArray(state.settings.savedTabs) ? state.settings.savedTabs : [];
           if (!saved.length) {
             try {
@@ -4862,7 +5524,9 @@
           }
         }
         if (!restored) {
-          const initReq = hasExplicitInit ? res.initialConnect : { protocol: 'Local' };
+          const initReq = hasExplicitInit
+            ? res.initialConnect
+            : (initCwd ? { protocol: 'Local', shellCommand: state.settings.defaultShell || null, workingDirectory: initCwd } : { protocol: 'Local' });
           openConnection(initReq, 'tab').then(() => {
             bootCompleted = true;
             setTimeout(fitAllVisible, 60);

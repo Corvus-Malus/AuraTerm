@@ -19,6 +19,7 @@ public class SessionManager : IDisposable
     public event Action<string, string>? SessionDataReceived;
     public event Action<string, string, string, string, string, string?>? SessionStatusChanged;
     public event Action<ITerminalSession, string, int>? SessionPostLoginMacroRequested;
+    public event Action<ITerminalSession, List<MacroStep>, int, string>? SessionInlinePostLoginMacroRequested;
 
     public SessionManager(PortableStorageService storage, CredentialResolverService resolver)
     {
@@ -274,20 +275,33 @@ public class SessionManager : IDisposable
         CloseSession(sessionId);
 
         // If connecting by BookmarkId, hydrate host/port/protocol from bookmark
+        Bookmark? matchedBookmark = null;
         if (!string.IsNullOrEmpty(request.BookmarkId))
         {
-            var bm = _storage.Data.Bookmarks.FirstOrDefault(b => b.Id == request.BookmarkId);
-            if (bm != null)
+            matchedBookmark = _storage.Data.Bookmarks.FirstOrDefault(b => b.Id == request.BookmarkId);
+            if (matchedBookmark != null)
             {
-                request.Protocol = bm.Protocol;
-                request.Host = bm.Host;
-                request.Port = bm.Port;
+                request.Protocol = matchedBookmark.Protocol;
+                request.Host = matchedBookmark.Host;
+                request.Port = matchedBookmark.Port;
                 if (string.IsNullOrWhiteSpace(request.JumpHostBookmarkId))
-                    request.JumpHostBookmarkId = bm.JumpHostBookmarkId;
-                request.SerialBaudRate = bm.SerialBaudRate;
-                request.SerialDataBits = bm.SerialDataBits;
-                request.SerialParity = bm.SerialParity;
-                request.SerialStopBits = bm.SerialStopBits;
+                    request.JumpHostBookmarkId = matchedBookmark.JumpHostBookmarkId;
+                if (string.IsNullOrWhiteSpace(request.ShellCommand) && !string.IsNullOrWhiteSpace(matchedBookmark.ShellCommand))
+                    request.ShellCommand = matchedBookmark.ShellCommand;
+                if (string.IsNullOrWhiteSpace(request.WorkingDirectory) && !string.IsNullOrWhiteSpace(matchedBookmark.WorkingDirectory))
+                    request.WorkingDirectory = matchedBookmark.WorkingDirectory;
+                if (string.IsNullOrWhiteSpace(request.StartupCommands) && !string.IsNullOrWhiteSpace(matchedBookmark.StartupCommands))
+                    request.StartupCommands = matchedBookmark.StartupCommands;
+                if ((request.InlinePostLoginMacroSteps == null || request.InlinePostLoginMacroSteps.Count == 0) &&
+                    matchedBookmark.PostLoginMacroId == "__inline__" &&
+                    matchedBookmark.InlinePostLoginMacroSteps is { Count: > 0 })
+                    request.InlinePostLoginMacroSteps = matchedBookmark.InlinePostLoginMacroSteps;
+                if (matchedBookmark.PostLoginMacroDelayMs > 0)
+                    request.StartupCommandsDelayMs = matchedBookmark.PostLoginMacroDelayMs;
+                request.SerialBaudRate = matchedBookmark.SerialBaudRate;
+                request.SerialDataBits = matchedBookmark.SerialDataBits;
+                request.SerialParity = matchedBookmark.SerialParity;
+                request.SerialStopBits = matchedBookmark.SerialStopBits;
             }
         }
 
@@ -298,7 +312,12 @@ public class SessionManager : IDisposable
 
         var creds = request.Protocol is ProtocolType.Ssh or ProtocolType.Telnet
             ? _resolver.Resolve(request)
-            : new ResolvedCredentials { Source = "None" };
+            : new ResolvedCredentials
+            {
+                Source = "None",
+                PostLoginMacroId = matchedBookmark?.PostLoginMacroId ?? string.Empty,
+                PostLoginMacroDelayMs = matchedBookmark?.PostLoginMacroDelayMs > 0 ? matchedBookmark.PostLoginMacroDelayMs : 700
+            };
 
         JumpHostConfig? jumpHost = null;
         if (request.Protocol == ProtocolType.Ssh &&
@@ -389,12 +408,84 @@ public class SessionManager : IDisposable
         session.StatusChanged += (status, msg) =>
             SessionStatusChanged?.Invoke(sessionId, status, msg, session.DisplayTitle, creds.Source, creds.RuleName);
 
-        if (!string.IsNullOrWhiteSpace(creds.PostLoginMacroId))
+        string startupCmds = (request.StartupCommands ?? string.Empty).Trim();
+        int startupDelayMs = request.StartupCommandsDelayMs > 0
+            ? request.StartupCommandsDelayMs
+            : (creds.PostLoginMacroDelayMs > 0 ? creds.PostLoginMacroDelayMs : 700);
+
+        if (!string.IsNullOrWhiteSpace(startupCmds))
+        {
+            void RunStartupCommands()
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(startupDelayMs);
+                    var lines = startupCmds.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+                    foreach (var rawLine in lines)
+                    {
+                        if (!session.IsConnected) break;
+                        var line = rawLine.TrimEnd();
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        await session.SendAsync(line + "\r");
+                        await Task.Delay(140);
+                    }
+                });
+            }
+
+            if (request.Protocol is ProtocolType.Serial or ProtocolType.RawTcp)
+            {
+                int fired = 0;
+                session.StatusChanged += (st, _) =>
+                {
+                    if (st == "connected" && Interlocked.Exchange(ref fired, 1) == 0)
+                        RunStartupCommands();
+                };
+            }
+            else
+            {
+                session.AutoLoginCompleted += RunStartupCommands;
+            }
+        }
+
+        if (request.InlinePostLoginMacroSteps is { Count: > 0 } inlineSteps)
+        {
+            int delayMs = request.StartupCommandsDelayMs > 0
+                ? request.StartupCommandsDelayMs
+                : (creds.PostLoginMacroDelayMs > 0 ? creds.PostLoginMacroDelayMs : 700);
+            string label = matchedBookmark?.Name ?? session.DisplayTitle;
+            if (request.Protocol is ProtocolType.Serial or ProtocolType.RawTcp)
+            {
+                int fired = 0;
+                session.StatusChanged += (st, _) =>
+                {
+                    if (st == "connected" && Interlocked.Exchange(ref fired, 1) == 0)
+                        SessionInlinePostLoginMacroRequested?.Invoke(session, inlineSteps, delayMs, label);
+                };
+            }
+            else
+            {
+                session.AutoLoginCompleted += () =>
+                    SessionInlinePostLoginMacroRequested?.Invoke(session, inlineSteps, delayMs, label);
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(creds.PostLoginMacroId) && creds.PostLoginMacroId != "__inline__")
         {
             string macroId = creds.PostLoginMacroId;
             int delayMs = creds.PostLoginMacroDelayMs > 0 ? creds.PostLoginMacroDelayMs : 700;
-            session.AutoLoginCompleted += () =>
-                SessionPostLoginMacroRequested?.Invoke(session, macroId, delayMs);
+            if (request.Protocol is ProtocolType.Serial or ProtocolType.RawTcp)
+            {
+                int fired = 0;
+                session.StatusChanged += (st, _) =>
+                {
+                    if (st == "connected" && Interlocked.Exchange(ref fired, 1) == 0)
+                        SessionPostLoginMacroRequested?.Invoke(session, macroId, delayMs);
+                };
+            }
+            else
+            {
+                session.AutoLoginCompleted += () =>
+                    SessionPostLoginMacroRequested?.Invoke(session, macroId, delayMs);
+            }
         }
 
         _sessions[sessionId] = session;

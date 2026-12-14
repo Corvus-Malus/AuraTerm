@@ -10,7 +10,7 @@
     <RootNamespace>AuraTerm</RootNamespace>
     <ApplicationTitle>AuraTerm</ApplicationTitle>
     <ApplicationIcon>Assets\AuraTerm.ico</ApplicationIcon>
-    <Version>2.0.0</Version>
+    <Version>2.3.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 

@@ -17,6 +17,7 @@ public class ConPtyTerminalSession : ITerminalSession
     private const int PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE = 0x00020016;
 
     private readonly string _shellCommand;
+    private readonly string? _workingDirectory;
     private int _cols;
     private int _rows;
 
@@ -38,16 +39,27 @@ public class ConPtyTerminalSession : ITerminalSession
 
     public event Action<string>? DataReceived;
     public event Action<string, string>? StatusChanged;
-    public event Action? AutoLoginCompleted { add { } remove { } }
+    public event Action? AutoLoginCompleted;
+    private int _readyFired;
 
     public ConPtyTerminalSession(string sessionId, ConnectRequest request)
     {
         SessionId = sessionId;
         _shellCommand = string.IsNullOrWhiteSpace(request.ShellCommand) ? "powershell.exe" : request.ShellCommand;
+        _workingDirectory = string.IsNullOrWhiteSpace(request.WorkingDirectory) ? null : request.WorkingDirectory.Trim();
         _cols = Math.Max(20, request.Cols);
         _rows = Math.Max(5, request.Rows);
 
-        DisplayTitle = ResolveShellTitle(_shellCommand);
+        var baseTitle = ResolveShellTitle(_shellCommand);
+        if (!string.IsNullOrWhiteSpace(_workingDirectory))
+        {
+            var leaf = Path.GetFileName(_workingDirectory.TrimEnd('\\', '/'));
+            DisplayTitle = string.IsNullOrWhiteSpace(leaf) ? $"{baseTitle} ({_workingDirectory})" : $"{baseTitle} · {leaf}";
+        }
+        else
+        {
+            DisplayTitle = baseTitle;
+        }
     }
 
     private static string ResolveShellTitle(string cmd)
@@ -56,6 +68,8 @@ public class ConPtyTerminalSession : ITerminalSession
         if (lower.Contains("git") && lower.Contains("bash")) return "Git Bash";
         if (lower.Contains("wsl"))
         {
+            var m = System.Text.RegularExpressions.Regex.Match(cmd ?? "", @"-d\s+""?([^\s""]+)""?", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (m.Success) return $"WSL ({m.Groups[1].Value})";
             if (lower.Contains("zsh")) return "WSL (Zsh)";
             if (lower.Contains("bash")) return "WSL (Bash)";
             return "WSL";
@@ -116,6 +130,12 @@ public class ConPtyTerminalSession : ITerminalSession
 
             _cts = new CancellationTokenSource();
             _ = Task.Run(() => ReadLoopAsync(_cts.Token));
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(650);
+                if (_connected && !_disposed && Interlocked.Exchange(ref _readyFired, 1) == 0)
+                    AutoLoginCompleted?.Invoke();
+            });
         }
         catch (Exception ex)
         {
@@ -155,6 +175,10 @@ public class ConPtyTerminalSession : ITerminalSession
                 lpAttributeList = attrList
             };
 
+            var workDir = (!string.IsNullOrWhiteSpace(_workingDirectory) && Directory.Exists(_workingDirectory))
+                ? _workingDirectory
+                : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
             var cmdBuilder = new StringBuilder(commandLine);
             if (!CreateProcessW(
                     null,
@@ -164,7 +188,7 @@ public class ConPtyTerminalSession : ITerminalSession
                     false,
                     EXTENDED_STARTUPINFO_PRESENT,
                     IntPtr.Zero,
-                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    workDir,
                     ref startupInfo,
                     out var procInfo))
             {

@@ -132,11 +132,55 @@ window.AuraModals = (() => {
     }
   }
 
+  const PROTOCOL_TILES = [
+    { id: 'Ssh', ico: '🔐', lbl: 'SSH' },
+    { id: 'Telnet', ico: '📟', lbl: 'Telnet' },
+    { id: 'Rdp', ico: '🖥', lbl: 'RDP' },
+    { id: 'Web', ico: '🌐', lbl: 'Web' },
+    { id: 'Local', ico: '>_', lbl: 'Shell' },
+    { id: 'Serial', ico: '🔌', lbl: 'Serial' },
+    { id: 'RawTcp', ico: '⚡', lbl: 'Raw TCP' }
+  ];
+
+  function renderProtoRibbon(ribbonId, activeProto) {
+    return `<div class="proto-ribbon" id="${ribbonId}">${PROTOCOL_TILES.map(t => `
+      <button type="button" class="proto-tile ${activeProto === t.id ? 'active' : ''}" data-proto="${t.id}" title="${esc(t.lbl)}">
+        <span class="proto-tile-ico">${t.ico}</span>
+        <span class="proto-tile-lbl">${esc(t.lbl)}</span>
+      </button>
+    `).join('')}</div>`;
+  }
+
+  function getShellCatalog(app) {
+    const detected = Array.isArray(app?.state?.availableShells) && app.state.availableShells.length
+      ? app.state.availableShells
+      : [
+          { id: 'powershell', name: 'Windows PowerShell', command: 'powershell.exe' },
+          { id: 'cmd', name: 'Командная строка (CMD)', command: 'cmd.exe' },
+          { id: 'pwsh', name: 'PowerShell 7 (pwsh)', command: 'pwsh.exe' },
+          { id: 'wsl', name: 'WSL', command: 'wsl.exe' }
+        ];
+    return detected;
+  }
+
+  function buildShellOptionsHtml(app, selectedCmd) {
+    const shells = getShellCatalog(app);
+    const cur = (selectedCmd || '').trim();
+    const matched = !cur || shells.some(s => (s.command || '').toLowerCase() === cur.toLowerCase());
+    let html = shells.map(s => {
+      const sel = cur ? ((s.command || '').toLowerCase() === cur.toLowerCase()) : s.command === (app?.state?.settings?.defaultShell || 'powershell.exe');
+      return `<option value="${esc(s.command)}" ${sel ? 'selected' : ''}>${esc(s.name)}</option>`;
+    }).join('');
+    html += `<option value="__custom__" ${!matched ? 'selected' : ''}>⚙ Своя команда / путь к .exe…</option>`;
+    return { html, isCustom: !matched, customValue: matched ? '' : cur };
+  }
+
   // ==================== 1. NEW CONNECTION MODAL ====================
   function openNewConnectionModal(app, defaults = {}) {
     const proto = defaults.protocol || 'Telnet';
     const ports = app.state.serialPorts || [];
-    const defaultPort = proto === 'Ssh' ? 22 : proto === 'Telnet' ? 23 : proto === 'RawTcp' ? 80 : 0;
+    const defaultPort = proto === 'Ssh' ? 22 : proto === 'Telnet' ? 23 : proto === 'RawTcp' ? 80 : proto === 'Rdp' ? 3389 : proto === 'Web' ? 443 : 0;
+    const shellMeta = buildShellOptionsHtml(app, defaults.shellCommand || '');
 
     showModal(`
       <div class="modal-header">
@@ -147,7 +191,8 @@ window.AuraModals = (() => {
         <div class="form-grid">
           <div class="form-field full">
             <label>Протокол</label>
-            <select id="nc-proto">
+            ${renderProtoRibbon('nc-proto-ribbon', proto)}
+            <select id="nc-proto" style="display:none;">
               <option value="Telnet" ${proto === 'Telnet' ? 'selected' : ''}>Telnet (порт 23)</option>
               <option value="Ssh" ${proto === 'Ssh' ? 'selected' : ''}>SSH (порт 22)</option>
               <option value="Rdp" ${proto === 'Rdp' ? 'selected' : ''}>RDP — Удалённый рабочий стол (порт 3389)</option>
@@ -168,13 +213,17 @@ window.AuraModals = (() => {
           </div>
 
           <div class="form-field full" id="nc-shell-wrap" style="display:none;">
-            <label>Команда оболочки</label>
-            <select id="nc-shell">
-              <option value="powershell.exe">Windows PowerShell</option>
-              <option value="cmd.exe">Командная строка (CMD)</option>
-              <option value="pwsh.exe">PowerShell 7 (pwsh)</option>
-              <option value="wsl.exe">WSL</option>
-            </select>
+            <label>Оболочка (обнаружены на этом ПК)</label>
+            <select id="nc-shell">${shellMeta.html}</select>
+            <input id="nc-shell-custom" class="input mono" style="margin-top:6px;display:${shellMeta.isCustom ? '' : 'none'};" value="${esc(shellMeta.customValue)}" placeholder="C:\\Program Files\\Git\\usr\\bin\\bash.exe --login -i" />
+          </div>
+
+          <div class="form-field full" id="nc-cwd-wrap" style="display:none;">
+            <label>Стартовая папка (опционально)</label>
+            <div style="display:flex;gap:6px;">
+              <input id="nc-cwd" class="input mono" style="flex:1;" value="${esc(defaults.workingDirectory || '')}" placeholder="По умолчанию: домашняя папка пользователя" />
+              <button class="btn" id="nc-cwd-pick" type="button" title="Выбрать папку">📁</button>
+            </div>
           </div>
 
           <div class="form-field" id="nc-com-wrap" style="display:none;">
@@ -200,24 +249,33 @@ window.AuraModals = (() => {
 
           <div class="form-field" id="nc-user-wrap">
             <label>Логин (пусто = автологин по правилу)</label>
-            <input id="nc-user" class="input" placeholder="Авто по подсети/закладке" />
+            <input id="nc-user" class="input" value="${esc(defaults.username || '')}" placeholder="Авто по подсети/закладке" />
           </div>
           <div class="form-field" id="nc-pass-wrap">
             <label>Пароль (опционально)</label>
-            <input id="nc-pass" type="password" class="input" placeholder="Авто по подсети/закладке" />
+            <input id="nc-pass" type="password" class="input" value="${esc(defaults.password || '')}" placeholder="Авто по подсети/закладке" />
           </div>
 
           <div class="form-field full" id="nc-key-wrap">
             <label>SSH приватный ключ (путь к файлу, опционально)</label>
-            <input id="nc-key" class="input mono" placeholder="C:\Users\...\id_ed25519" />
+            <input id="nc-key" class="input mono" value="${esc(defaults.privateKeyPath || '')}" placeholder="C:\\Users\\...\\id_ed25519" />
           </div>
 
           <div class="form-field full" id="nc-jump-wrap" style="display:none;">
             <label>🛡 Jump Host / Bastion (подключение через промежуточный SSH-сервер)</label>
             <select id="nc-jump">
               <option value="">— Прямое подключение —</option>
-              ${(app.state.bookmarks || []).filter(b => b.protocol === 'Ssh').map(b => `<option value="${esc(b.id)}">↪ ${esc(b.name)} (${esc(b.host)}:${b.port || 22})</option>`).join('')}
+              ${(app.state.bookmarks || []).filter(b => b.protocol === 'Ssh').map(b => `<option value="${esc(b.id)}" ${defaults.jumpHostBookmarkId === b.id ? 'selected' : ''}>↪ ${esc(b.name)} (${esc(b.host)}:${b.port || 22})</option>`).join('')}
             </select>
+          </div>
+
+          <div class="form-field full" id="nc-startup-wrap" style="display:none;">
+            <label>⚡ Команды при старте (опционально, по одной на строку)</label>
+            <textarea id="nc-startup-cmds" rows="2" class="input mono" style="resize:vertical;min-height:48px;" placeholder="Например: terminal length 0&#10;или: cd /var/log">${esc(defaults.startupCommands || '')}</textarea>
+            <div style="display:flex;align-items:center;gap:8px;margin-top:6px;">
+              <button type="button" class="btn" id="nc-inline-macro-btn" style="height:26px;font-size:11.5px;padding:0 10px;">✨ Кастомный макрос (шаги)…</button>
+              <span id="nc-inline-macro-info" style="font-size:11.5px;color:var(--text-muted);"></span>
+            </div>
           </div>
 
           <div class="form-field full">
@@ -226,8 +284,8 @@ window.AuraModals = (() => {
               Открыть в новом сплит-окне внутри текущей вкладки
             </label>
             <label class="checkbox-row" id="nc-save-bm-row">
-              <input type="checkbox" id="nc-save-bm" />
-              Сохранить этот хост в закладки
+              <input type="checkbox" id="nc-save-bm" ${defaults.saveBookmark ? 'checked' : ''} />
+              Сохранить это подключение в закладки
             </label>
           </div>
         </div>
@@ -236,36 +294,94 @@ window.AuraModals = (() => {
         <button class="btn" id="m-cancel">Отмена</button>
         <button class="btn btn-primary" id="nc-connect">⚡ Подключиться</button>
       </div>
-    `);
+    `, { width: '580px' });
 
     const protoEl = document.getElementById('nc-proto');
     const hostEl = document.getElementById('nc-host');
     const portEl = document.getElementById('nc-port');
+    const shellEl = document.getElementById('nc-shell');
+    const shellCustomEl = document.getElementById('nc-shell-custom');
     const previewWrap = document.getElementById('nc-auth-preview');
     const previewText = document.getElementById('nc-auth-preview-text');
+    let ncInlineSteps = Array.isArray(defaults.inlinePostLoginMacroSteps) ? defaults.inlinePostLoginMacroSteps.slice() : [];
+
+    function syncNcInlineInfo() {
+      const infoEl = document.getElementById('nc-inline-macro-info');
+      if (infoEl) infoEl.textContent = ncInlineSteps.length ? `Настроено шагов: ${ncInlineSteps.length} (не выводится на панель)` : '';
+    }
+    syncNcInlineInfo();
+    const ncInlineBtn = document.getElementById('nc-inline-macro-btn');
+    if (ncInlineBtn) {
+      ncInlineBtn.onclick = () => {
+        const draft = {
+          protocol: protoEl.value,
+          host: hostEl.value.trim(),
+          port: parseInt(portEl.value, 10) || 0,
+          username: document.getElementById('nc-user').value.trim(),
+          password: document.getElementById('nc-pass').value,
+          privateKeyPath: document.getElementById('nc-key').value.trim(),
+          jumpHostBookmarkId: document.getElementById('nc-jump')?.value || '',
+          shellCommand: shellEl.value === '__custom__' ? shellCustomEl.value.trim() : shellEl.value,
+          workingDirectory: document.getElementById('nc-cwd').value.trim(),
+          startupCommands: document.getElementById('nc-startup-cmds').value,
+          openInSplit: document.getElementById('nc-split').checked,
+          saveBookmark: document.getElementById('nc-save-bm').checked,
+          inlinePostLoginMacroSteps: ncInlineSteps
+        };
+        openMacroModal(app, null, ncInlineSteps, null, {
+          titleLabel: draft.host || 'Новое подключение',
+          onSaveSteps: updated => openNewConnectionModal(app, { ...draft, inlinePostLoginMacroSteps: updated }),
+          onCancel: () => openNewConnectionModal(app, draft)
+        });
+      };
+    }
+
+    shellEl.onchange = () => {
+      shellCustomEl.style.display = shellEl.value === '__custom__' ? '' : 'none';
+      if (shellEl.value === '__custom__') shellCustomEl.focus();
+    };
+
+    document.getElementById('nc-cwd-pick').onclick = async () => {
+      try {
+        const res = await app.rpc('pickFolder', { title: 'Выберите стартовую папку', initialDirectory: document.getElementById('nc-cwd').value.trim() });
+        if (res && !res.cancelled && res.path) document.getElementById('nc-cwd').value = res.path;
+      } catch (e) { app.toast(e.message, 'error'); }
+    };
 
     function updateFields() {
       const p = protoEl.value;
+      document.querySelectorAll('#nc-proto-ribbon .proto-tile').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.proto === p);
+      });
       const isNet = p === 'Ssh' || p === 'Telnet' || p === 'RawTcp' || p === 'Rdp' || p === 'Web';
       const isAuth = p === 'Ssh' || p === 'Telnet';
+      const isTerm = p === 'Ssh' || p === 'Telnet' || p === 'Local' || p === 'Serial' || p === 'RawTcp';
       document.getElementById('nc-host-wrap').style.display = isNet ? '' : 'none';
       document.getElementById('nc-port-wrap').style.display = isNet ? '' : 'none';
       document.getElementById('nc-shell-wrap').style.display = p === 'Local' ? '' : 'none';
+      document.getElementById('nc-cwd-wrap').style.display = p === 'Local' ? '' : 'none';
       document.getElementById('nc-com-wrap').style.display = p === 'Serial' ? '' : 'none';
       document.getElementById('nc-baud-wrap').style.display = p === 'Serial' ? '' : 'none';
       document.getElementById('nc-user-wrap').style.display = (isAuth || p === 'Rdp') ? '' : 'none';
       document.getElementById('nc-pass-wrap').style.display = isAuth ? '' : 'none';
       document.getElementById('nc-key-wrap').style.display = p === 'Ssh' ? '' : 'none';
+      document.getElementById('nc-startup-wrap').style.display = isTerm ? '' : 'none';
       const jw = document.getElementById('nc-jump-wrap');
       if (jw) jw.style.display = p === 'Ssh' ? '' : 'none';
-      document.getElementById('nc-save-bm-row').style.display = p === 'Local' ? 'none' : '';
 
       const defPorts = { Ssh: 22, Telnet: 23, RawTcp: 80, Rdp: 3389, Web: 443 };
-      const knownDefs = ['', '22', '23', '80', '443', '3389'];
+      const knownDefs = ['', '0', '22', '23', '80', '443', '3389'];
       if (defPorts[p] && knownDefs.includes(String(portEl.value))) portEl.value = defPorts[p];
 
       checkPreview();
     }
+
+    document.querySelectorAll('#nc-proto-ribbon .proto-tile').forEach(btn => {
+      btn.onclick = () => {
+        protoEl.value = btn.dataset.proto;
+        updateFields();
+      };
+    });
 
     let previewTimer = null;
     function checkPreview() {
@@ -296,14 +412,19 @@ window.AuraModals = (() => {
     protoEl.onchange = updateFields;
     hostEl.oninput = checkPreview;
     updateFields();
-    setTimeout(() => hostEl.focus(), 30);
+    setTimeout(() => (protoEl.value === 'Local' ? shellEl.focus() : hostEl.focus()), 30);
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
 
     const doConnect = async () => {
       const p = protoEl.value;
-      const host = p === 'Serial' ? document.getElementById('nc-com').value : hostEl.value.trim();
+      const shellCmd = shellEl.value === '__custom__' ? shellCustomEl.value.trim() : shellEl.value;
+      const cwd = document.getElementById('nc-cwd').value.trim();
+      const startupCmds = document.getElementById('nc-startup-cmds').value;
+      const host = p === 'Serial' ? document.getElementById('nc-com').value : (p === 'Local' ? (shellCmd || 'powershell.exe') : hostEl.value.trim());
       if (p !== 'Local' && !host) {
         app.toast('Укажите IP-адрес, хост или COM-порт.', 'warning');
         return;
@@ -311,25 +432,37 @@ window.AuraModals = (() => {
       const req = {
         protocol: p,
         host,
-        port: parseInt(portEl.value, 10) || 0,
+        port: p === 'Local' ? 0 : (parseInt(portEl.value, 10) || 0),
         username: document.getElementById('nc-user').value.trim(),
         password: document.getElementById('nc-pass').value,
         privateKeyPath: document.getElementById('nc-key').value.trim(),
         jumpHostBookmarkId: p === 'Ssh' ? (document.getElementById('nc-jump')?.value || '') : '',
-        shellCommand: document.getElementById('nc-shell').value,
+        shellCommand: p === 'Local' ? (shellCmd || 'powershell.exe') : '',
+        workingDirectory: p === 'Local' ? cwd : '',
+        startupCommands: startupCmds,
+        inlinePostLoginMacroSteps: ncInlineSteps.length ? ncInlineSteps : null,
         serialBaudRate: parseInt(document.getElementById('nc-baud').value, 10) || 115200
       };
 
-      if (p !== 'Local' && document.getElementById('nc-save-bm').checked) {
+      if (document.getElementById('nc-save-bm').checked) {
+        const shellLabel = p === 'Local'
+          ? ((getShellCatalog(app).find(s => s.command === shellCmd)?.name || 'Shell') + (cwd ? ` · ${cwd.replace(/^.*[\\/]/, '')}` : ''))
+          : host;
         await app.rpc('saveBookmark', {
-          name: host,
+          name: shellLabel,
           host,
-          port: req.port || (p === 'Ssh' ? 22 : p === 'Telnet' ? 23 : 80),
+          port: p === 'Local' ? 0 : (req.port || (p === 'Ssh' ? 22 : p === 'Telnet' ? 23 : 80)),
           protocol: p,
           username: req.username,
           password: req.password,
           passwordChanged: true,
           privateKeyPath: req.privateKeyPath,
+          jumpHostBookmarkId: req.jumpHostBookmarkId,
+          shellCommand: req.shellCommand,
+          workingDirectory: req.workingDirectory,
+          startupCommands: req.startupCommands,
+          postLoginMacroId: ncInlineSteps.length ? '__inline__' : '',
+          inlinePostLoginMacroSteps: ncInlineSteps,
           group: 'Общие',
           isPinned: false,
           color: '#0A84FF',
@@ -352,112 +485,146 @@ window.AuraModals = (() => {
     const bm = existing || prefill || {
       name: '', host: '', port: 23, protocol: 'Telnet',
       username: '', privateKeyPath: '', group: 'Общие',
-      isPinned: true, color: '#0A84FF', notes: '', serialBaudRate: 115200
+      isPinned: true, color: '#0A84FF', notes: '', serialBaudRate: 115200,
+      shellCommand: '', workingDirectory: '', startupCommands: ''
     };
 
     let existingPass = '';
-    if (existing && existing.id && existing.hasPassword) {
+    if (prefill && prefill._draftPassword !== undefined) {
+      existingPass = prefill._draftPassword;
+    } else if (existing && existing.id && existing.hasPassword) {
       try {
         const sec = await app.rpc('getBookmarkSecret', { id: existing.id });
         existingPass = sec.password || '';
       } catch {}
     }
+    const bmEffective = prefill && prefill._fromDraft ? { ...bm, ...prefill } : bm;
 
     const colors = ['', '#4F8CFF', '#34C77B', '#E8B949', '#F2994A', '#F06464', '#B47CFF', '#5AC8FA', '#EC4899', '#94A3B8'];
-    let selectedColor = bm.color !== undefined ? bm.color : '#4F8CFF';
+    let selectedColor = bmEffective.color !== undefined ? bmEffective.color : '#4F8CFF';
 
     const bmGroupSet = new Set(['Общие']);
     (app.state.bookmarks || []).forEach(b => { if (b.group && b.group.trim()) bmGroupSet.add(b.group.trim()); });
     (app.state.settings.bookmarkGroups || []).forEach(g => { if (g && g.trim()) bmGroupSet.add(g.trim()); });
     const existingBmGroups = Array.from(bmGroupSet);
+    const bmProto = bmEffective.protocol || 'Telnet';
+    const bmShellMeta = buildShellOptionsHtml(app, bmEffective.shellCommand || '');
 
     showModal(`
       <div class="modal-header">
-        <div class="modal-title">${existing && existing.id ? 'Редактировать закладку' : 'Новая закладка (отдельный IP)'}</div>
+        <div class="modal-title">${existing && existing.id ? 'Редактировать закладку' : 'Новая закладка'}</div>
         <button class="mini-btn" id="m-close">✕</button>
       </div>
       <div class="modal-body">
         <div style="font-size:12px;color:var(--text-muted);background:var(--surface2);padding:8px 10px;border-radius:8px;">
-          Логин и пароль из закладки имеют <b>наивысший приоритет</b> и переопределяют правила подсетей для этого IP.
+          Логин и пароль из закладки имеют <b>наивысший приоритет</b> и переопределяют правила подсетей. Также можно сохранять профили <b>Local Shell</b> со стартовой папкой и командами.
         </div>
         <div class="form-grid">
           <div class="form-field">
             <label>Название закладки</label>
-            <input id="bm-name" class="input" value="${esc(bm.name)}" placeholder="Например: Роутер Офис" />
+            <input id="bm-name" class="input" value="${esc(bmEffective.name)}" placeholder="Например: Роутер Офис или WSL Проект" />
           </div>
           <div class="form-field">
             <label>Группа / Папка</label>
-            <input id="bm-group" class="input" list="bm-group-datalist" value="${esc(bm.group || 'Общие')}" placeholder="BDCOM OLT, Серверы, Офис..." />
+            <input id="bm-group" class="input" list="bm-group-datalist" value="${esc(bmEffective.group || 'Общие')}" placeholder="BDCOM OLT, Серверы, Офис..." />
             <datalist id="bm-group-datalist">
               ${existingBmGroups.map(g => `<option value="${esc(g)}"></option>`).join('')}
             </datalist>
           </div>
+
           <div class="form-field">
             <label>Протокол</label>
             <select id="bm-proto">
-              <option value="Telnet" ${bm.protocol === 'Telnet' ? 'selected' : ''}>Telnet</option>
-              <option value="Ssh" ${bm.protocol === 'Ssh' ? 'selected' : ''}>SSH</option>
-              <option value="Rdp" ${bm.protocol === 'Rdp' ? 'selected' : ''}>RDP (Удалённый рабочий стол)</option>
-              <option value="Web" ${bm.protocol === 'Web' ? 'selected' : ''}>Web (HTTP/HTTPS)</option>
-              <option value="RawTcp" ${bm.protocol === 'RawTcp' ? 'selected' : ''}>Raw TCP</option>
-              <option value="Serial" ${bm.protocol === 'Serial' ? 'selected' : ''}>Serial / COM</option>
+              <option value="Telnet" ${bmProto === 'Telnet' ? 'selected' : ''}>Telnet</option>
+              <option value="Ssh" ${bmProto === 'Ssh' ? 'selected' : ''}>SSH</option>
+              <option value="Rdp" ${bmProto === 'Rdp' ? 'selected' : ''}>RDP (Удалённый рабочий стол)</option>
+              <option value="Web" ${bmProto === 'Web' ? 'selected' : ''}>Web (HTTP/HTTPS)</option>
+              <option value="Local" ${bmProto === 'Local' ? 'selected' : ''}>Local Shell (PowerShell / CMD / WSL / Git Bash)</option>
+              <option value="RawTcp" ${bmProto === 'RawTcp' ? 'selected' : ''}>Raw TCP</option>
+              <option value="Serial" ${bmProto === 'Serial' ? 'selected' : ''}>Serial / COM</option>
             </select>
           </div>
-          <div class="form-field">
+          <div class="form-field" id="bm-port-wrap">
             <label>Порт</label>
-            <input id="bm-port" type="number" class="input mono" value="${bm.port || 23}" />
+            <input id="bm-port" type="number" class="input mono" value="${bmEffective.port || 23}" />
           </div>
-          <div class="form-field full">
+
+          <div class="form-field full" id="bm-host-wrap">
             <label>IP-адрес / Хост / COM-порт</label>
-            <input id="bm-host" class="input mono" value="${esc(bm.host)}" placeholder="192.168.1.1" />
+            <input id="bm-host" class="input mono" value="${esc(bmEffective.host)}" placeholder="192.168.1.1" />
           </div>
-          <div class="form-field">
+
+          <div class="form-field full" id="bm-shell-wrap" style="display:none;">
+            <label>Оболочка (Local Shell)</label>
+            <select id="bm-shell">${bmShellMeta.html}</select>
+            <input id="bm-shell-custom" class="input mono" style="margin-top:6px;display:${bmShellMeta.isCustom ? '' : 'none'};" value="${esc(bmShellMeta.customValue)}" placeholder="C:\\Program Files\\Git\\usr\\bin\\bash.exe --login -i" />
+          </div>
+          <div class="form-field full" id="bm-cwd-wrap" style="display:none;">
+            <label>Стартовая папка (Startup directory)</label>
+            <div style="display:flex;gap:6px;">
+              <input id="bm-cwd" class="input mono" style="flex:1;" value="${esc(bmEffective.workingDirectory || '')}" placeholder="По умолчанию: домашняя папка" />
+              <button class="btn" id="bm-cwd-pick" type="button" title="Выбрать папку">📁</button>
+            </div>
+          </div>
+
+          <div class="form-field" id="bm-user-wrap">
             <label>Логин (личный для этого IP)</label>
-            <input id="bm-user" class="input" value="${esc(bm.username)}" placeholder="admin" />
+            <input id="bm-user" class="input" value="${esc(bmEffective.username)}" placeholder="admin" />
           </div>
-          <div class="form-field">
+          <div class="form-field" id="bm-pass-wrap">
             <label>Пароль (шифруется AES-256)</label>
             <div style="display:flex;gap:4px;">
               <input id="bm-pass" type="password" class="input" style="flex:1;" value="${esc(existingPass)}" placeholder="••••••" />
               <button class="btn" id="bm-toggle-pw" type="button" title="Показать/скрыть">👁</button>
             </div>
           </div>
-          <div class="form-field full">
+          <div class="form-field full" id="bm-key-wrap">
             <label>SSH ключ (опционально)</label>
             <div style="display:flex;gap:6px;">
-              <input id="bm-key" class="input mono" style="flex:1;" value="${esc(bm.privateKeyPath || '')}" placeholder="C:\path\to\id_ed25519" />
+              <input id="bm-key" class="input mono" style="flex:1;" value="${esc(bmEffective.privateKeyPath || '')}" placeholder="C:\\path\\to\\id_ed25519" />
               <button class="btn" id="bm-pick-key" type="button" style="white-space:nowrap;" title="Выбрать или создать ключ в Менеджере SSH-ключей">🔑 Ключи…</button>
             </div>
           </div>
-          <div class="form-field full" id="bm-jump-wrap" style="display:${bm.protocol === 'Ssh' ? '' : 'none'};">
+          <div class="form-field full" id="bm-jump-wrap" style="display:${bmProto === 'Ssh' ? '' : 'none'};">
             <label>🛡 Jump Host / Bastion (опционально — вход через другой SSH-сервер)</label>
             <select id="bm-jump">
               <option value="">— Прямое подключение —</option>
-              ${(app.state.bookmarks || []).filter(b => b.protocol === 'Ssh' && b.id !== existing?.id).map(b => `<option value="${esc(b.id)}" ${bm.jumpHostBookmarkId === b.id ? 'selected' : ''}>↪ ${esc(b.name)} (${esc(b.host)}:${b.port || 22})</option>`).join('')}
+              ${(app.state.bookmarks || []).filter(b => b.protocol === 'Ssh' && b.id !== existing?.id).map(b => `<option value="${esc(b.id)}" ${bmEffective.jumpHostBookmarkId === b.id ? 'selected' : ''}>↪ ${esc(b.name)} (${esc(b.host)}:${b.port || 22})</option>`).join('')}
             </select>
           </div>
-          <div class="form-field full">
+          <div class="form-field full" id="bm-autoreconn-wrap">
             <label>🔄 Авто-реконнект при обрыве связи</label>
             <select id="bm-autoreconn">
-              <option value="" ${!bm.autoReconnectMode ? 'selected' : ''}>По глобальной настройке</option>
-              <option value="on" ${bm.autoReconnectMode === 'on' ? 'selected' : ''}>Всегда переподключаться</option>
-              <option value="off" ${bm.autoReconnectMode === 'off' ? 'selected' : ''}>Отключить для этого хоста</option>
+              <option value="" ${!bmEffective.autoReconnectMode ? 'selected' : ''}>По глобальной настройке</option>
+              <option value="on" ${bmEffective.autoReconnectMode === 'on' ? 'selected' : ''}>Всегда переподключаться</option>
+              <option value="off" ${bmEffective.autoReconnectMode === 'off' ? 'selected' : ''}>Отключить для этого хоста</option>
             </select>
           </div>
-          <div class="form-field">
+          <div class="form-field full" id="bm-startup-wrap">
+            <label>⚡ Команды при старте (выполняются автоматически после входа, по одной на строку)</label>
+            <textarea id="bm-startup-cmds" rows="2" class="input mono" style="resize:vertical;min-height:48px;" placeholder="Например: terminal length 0&#10;или: cd /var/log && ls -la">${esc(bmEffective.startupCommands || '')}</textarea>
+          </div>
+          <div class="form-field" id="bm-macro-wrap">
             <label>Макрос автозапуска после входа</label>
             <select id="bm-post-macro">
               <option value="">-- не запускать --</option>
-              ${(app.state.macros || []).map(m => `<option value="${esc(m.id)}" ${bm.postLoginMacroId === m.id ? 'selected' : ''}>▶ ${esc(m.name)}</option>`).join('')}
+              <option value="__inline__" ${bmEffective.postLoginMacroId === '__inline__' ? 'selected' : ''}>✨ &lt;Кастомный макрос (только внутри закладки)&gt;</option>
+              ${(app.state.macros || []).map(m => `<option value="${esc(m.id)}" ${bmEffective.postLoginMacroId === m.id ? 'selected' : ''}>▶ ${esc(m.name)}</option>`).join('')}
             </select>
           </div>
-          <div class="form-field">
+          <div class="form-field" id="bm-delay-wrap">
             <label>Задержка после входа (мс)</label>
-            <input id="bm-post-delay" type="number" min="0" max="30000" class="input mono" value="${bm.postLoginMacroDelayMs || 700}" />
+            <input id="bm-post-delay" type="number" min="0" max="30000" class="input mono" value="${bmEffective.postLoginMacroDelayMs || 700}" />
+          </div>
+          <div class="form-field full" id="bm-inline-macro-bar" style="display:${bmEffective.postLoginMacroId === '__inline__' ? '' : 'none'};">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--surface2);border:1px solid var(--accent);border-radius:8px;">
+              <span id="bm-inline-macro-status" style="font-size:12px;">✨ Внутренний макрос закладки (не выводится на панель)</span>
+              <button type="button" class="btn btn-primary" id="bm-inline-macro-edit" style="height:28px;font-size:12px;padding:0 12px;white-space:nowrap;">✎ Настроить шаги…</button>
+            </div>
           </div>
           <div class="form-field full">
             <label>Описание / Заметка (отображается под названием на плитке)</label>
-            <input id="bm-notes" class="input" value="${esc(bm.notes || '')}" placeholder="Например: Основной коммутатор ядра, стойка 4" />
+            <input id="bm-notes" class="input" value="${esc(bmEffective.notes || '')}" placeholder="Например: Основной коммутатор ядра, стойка 4" />
           </div>
           <div class="form-field full">
             <label>Цвет закладки (для быстрого визуального разделения IP)</label>
@@ -477,7 +644,7 @@ window.AuraModals = (() => {
           </div>
           <div class="form-field full">
             <label class="checkbox-row">
-              <input type="checkbox" id="bm-pinned" ${bm.isPinned ? 'checked' : ''} />
+              <input type="checkbox" id="bm-pinned" ${bmEffective.isPinned ? 'checked' : ''} />
               ★ Закрепить в избранном (вверху списка закладок)
             </label>
           </div>
@@ -531,17 +698,104 @@ window.AuraModals = (() => {
       };
     }
 
+    const bmShellEl = document.getElementById('bm-shell');
+    const bmShellCustomEl = document.getElementById('bm-shell-custom');
+    let bmInlineSteps = Array.isArray(bmEffective.inlinePostLoginMacroSteps) ? bmEffective.inlinePostLoginMacroSteps.map(s => ({ ...s })) : [];
+    const postMacroEl = document.getElementById('bm-post-macro');
+    const inlineBarEl = document.getElementById('bm-inline-macro-bar');
+    const inlineStatusEl = document.getElementById('bm-inline-macro-status');
+
+    function captureBmDraft() {
+      const sc = bmShellEl.value === '__custom__' ? bmShellCustomEl.value.trim() : bmShellEl.value;
+      return {
+        _fromDraft: true,
+        _draftPassword: document.getElementById('bm-pass').value,
+        name: document.getElementById('bm-name').value,
+        group: document.getElementById('bm-group').value,
+        protocol: protoEl.value,
+        port: parseInt(portEl.value, 10) || 22,
+        host: document.getElementById('bm-host').value,
+        shellCommand: sc,
+        workingDirectory: document.getElementById('bm-cwd').value,
+        username: document.getElementById('bm-user').value,
+        privateKeyPath: document.getElementById('bm-key').value,
+        jumpHostBookmarkId: document.getElementById('bm-jump')?.value || '',
+        autoReconnectMode: document.getElementById('bm-autoreconn')?.value || '',
+        startupCommands: document.getElementById('bm-startup-cmds')?.value || '',
+        postLoginMacroId: postMacroEl.value,
+        postLoginMacroDelayMs: parseInt(document.getElementById('bm-post-delay').value, 10) || 700,
+        inlinePostLoginMacroSteps: bmInlineSteps,
+        notes: document.getElementById('bm-notes').value,
+        color: selectedColor,
+        isPinned: document.getElementById('bm-pinned').checked
+      };
+    }
+
+    function openBmInlineMacroEditor() {
+      const draft = captureBmDraft();
+      openMacroModal(app, null, bmInlineSteps, null, {
+        titleLabel: draft.name.trim() || draft.host.trim() || 'Закладка',
+        onSaveSteps: updated => openBookmarkModal(app, existing, { ...draft, postLoginMacroId: '__inline__', inlinePostLoginMacroSteps: updated }),
+        onCancel: () => openBookmarkModal(app, existing, draft)
+      });
+    }
+
+    function syncBmInlineBar() {
+      const isInline = postMacroEl.value === '__inline__' && document.getElementById('bm-macro-wrap').style.display !== 'none';
+      if (inlineBarEl) inlineBarEl.style.display = isInline ? '' : 'none';
+      if (inlineStatusEl) {
+        inlineStatusEl.innerHTML = bmInlineSteps.length
+          ? `✨ Внутренний макрос: <b>${bmInlineSteps.length} шаг(ов)</b> (только для этой закладки, без панели)`
+          : `✨ Внутренний макрос: <b>шаги ещё не заданы</b> — нажмите «Настроить шаги…»`;
+      }
+    }
+    postMacroEl.onchange = () => {
+      syncBmInlineBar();
+      if (postMacroEl.value === '__inline__' && !bmInlineSteps.length) {
+        openBmInlineMacroEditor();
+      }
+    };
+    document.getElementById('bm-inline-macro-edit').onclick = openBmInlineMacroEditor;
+    bmShellEl.onchange = () => {
+      bmShellCustomEl.style.display = bmShellEl.value === '__custom__' ? '' : 'none';
+      if (bmShellEl.value === '__custom__') bmShellCustomEl.focus();
+    };
+
+    document.getElementById('bm-cwd-pick').onclick = async () => {
+      try {
+        const res = await app.rpc('pickFolder', { title: 'Выберите стартовую папку', initialDirectory: document.getElementById('bm-cwd').value.trim() });
+        if (res && !res.cancelled && res.path) document.getElementById('bm-cwd').value = res.path;
+      } catch (e) { app.toast(e.message, 'error'); }
+    };
+
     const protoEl = document.getElementById('bm-proto');
     const portEl = document.getElementById('bm-port');
-    protoEl.onchange = () => {
-      if (protoEl.value === 'Ssh' && (portEl.value === '23' || portEl.value === '80')) portEl.value = 22;
-      if (protoEl.value === 'Telnet' && (portEl.value === '22' || portEl.value === '80')) portEl.value = 23;
-      if (protoEl.value === 'RawTcp' && (portEl.value === '22' || portEl.value === '23')) portEl.value = 80;
-      if (protoEl.value === 'Rdp' && ['22', '23', '80', '443'].includes(portEl.value)) portEl.value = 3389;
-      if (protoEl.value === 'Web' && ['22', '23', '3389'].includes(portEl.value)) portEl.value = 443;
-      const bjw = document.getElementById('bm-jump-wrap');
-      if (bjw) bjw.style.display = protoEl.value === 'Ssh' ? '' : 'none';
-    };
+    function updateBmFields() {
+      const p = protoEl.value;
+      const isLocal = p === 'Local';
+      const isAuth = p === 'Ssh' || p === 'Telnet';
+      const isTerm = p === 'Ssh' || p === 'Telnet' || p === 'Local' || p === 'Serial' || p === 'RawTcp';
+      document.getElementById('bm-host-wrap').style.display = isLocal ? 'none' : '';
+      document.getElementById('bm-port-wrap').style.display = (isLocal || p === 'Serial') ? 'none' : '';
+      document.getElementById('bm-shell-wrap').style.display = isLocal ? '' : 'none';
+      document.getElementById('bm-cwd-wrap').style.display = isLocal ? '' : 'none';
+      document.getElementById('bm-user-wrap').style.display = (isAuth || p === 'Rdp') ? '' : 'none';
+      document.getElementById('bm-pass-wrap').style.display = isAuth ? '' : 'none';
+      document.getElementById('bm-key-wrap').style.display = p === 'Ssh' ? '' : 'none';
+      document.getElementById('bm-jump-wrap').style.display = p === 'Ssh' ? '' : 'none';
+      document.getElementById('bm-autoreconn-wrap').style.display = (p === 'Ssh' || p === 'Telnet' || p === 'RawTcp' || p === 'Serial') ? '' : 'none';
+      document.getElementById('bm-startup-wrap').style.display = isTerm ? '' : 'none';
+      document.getElementById('bm-macro-wrap').style.display = isTerm ? '' : 'none';
+      document.getElementById('bm-delay-wrap').style.display = isTerm ? '' : 'none';
+
+      const defPorts = { Ssh: 22, Telnet: 23, RawTcp: 80, Rdp: 3389, Web: 443 };
+      const knownDefs = ['', '0', '22', '23', '80', '443', '3389'];
+      if (defPorts[p] && knownDefs.includes(String(portEl.value))) portEl.value = defPorts[p];
+      syncBmInlineBar();
+    }
+
+    protoEl.onchange = updateBmFields;
+    updateBmFields();
 
     document.getElementById('bm-toggle-pw').onclick = () => {
       const pw = document.getElementById('bm-pass');
@@ -550,30 +804,40 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
 
     document.getElementById('bm-save').onclick = async () => {
-      const host = document.getElementById('bm-host').value.trim();
-      if (!host) { app.toast('Укажите IP-адрес или хост.', 'warning'); return; }
-      const name = document.getElementById('bm-name').value.trim() || host;
+      const p = protoEl.value;
+      const shellCmd = bmShellEl.value === '__custom__' ? bmShellCustomEl.value.trim() : bmShellEl.value;
+      const cwd = document.getElementById('bm-cwd').value.trim();
+      const host = p === 'Local' ? (shellCmd || 'powershell.exe') : document.getElementById('bm-host').value.trim();
+      if (p !== 'Local' && !host) { app.toast('Укажите IP-адрес или хост.', 'warning'); return; }
+      const defaultLocalName = (getShellCatalog(app).find(s => s.command === shellCmd)?.name || 'Shell') + (cwd ? ` · ${cwd.replace(/^.*[\\/]/, '')}` : '');
+      const name = document.getElementById('bm-name').value.trim() || (p === 'Local' ? defaultLocalName : host);
       try {
         const res = await app.rpc('saveBookmark', {
           id: existing?.id || null,
           name,
           host,
-          port: parseInt(portEl.value, 10) || 22,
-          protocol: protoEl.value,
+          port: p === 'Local' ? 0 : (parseInt(portEl.value, 10) || 22),
+          protocol: p,
           username: document.getElementById('bm-user').value.trim(),
           password: document.getElementById('bm-pass').value,
           passwordChanged: true,
           privateKeyPath: document.getElementById('bm-key').value.trim(),
-          jumpHostBookmarkId: protoEl.value === 'Ssh' ? (document.getElementById('bm-jump')?.value || '') : '',
+          jumpHostBookmarkId: p === 'Ssh' ? (document.getElementById('bm-jump')?.value || '') : '',
           autoReconnectMode: document.getElementById('bm-autoreconn')?.value || '',
+          shellCommand: p === 'Local' ? (shellCmd || 'powershell.exe') : '',
+          workingDirectory: p === 'Local' ? cwd : '',
+          startupCommands: document.getElementById('bm-startup-cmds')?.value || '',
           group: document.getElementById('bm-group').value.trim() || 'Общие',
           isPinned: document.getElementById('bm-pinned').checked,
           color: selectedColor,
           notes: document.getElementById('bm-notes').value.trim(),
           postLoginMacroId: document.getElementById('bm-post-macro').value,
           postLoginMacroDelayMs: Math.max(0, parseInt(document.getElementById('bm-post-delay').value, 10) || 700),
+          inlinePostLoginMacroSteps: bmInlineSteps,
           serialBaudRate: bm.serialBaudRate || 115200,
           profileId: existing?.profileId || (app.getActiveProfileId ? app.getActiveProfileId() : 'default')
         });
@@ -615,6 +879,7 @@ window.AuraModals = (() => {
     if (r.applyToAllProtocols) scopeMode = 'all';
     else if (protos.length === 1 && protos[0] === 'Telnet') scopeMode = 'telnet';
     else if (protos.length === 1 && protos[0] === 'Ssh') scopeMode = 'ssh';
+    else if (protos.length === 1 && protos[0] === 'Rdp') scopeMode = 'rdp';
 
     showModal(`
       <div class="modal-header">
@@ -644,11 +909,13 @@ window.AuraModals = (() => {
             <div class="proto-checks" style="flex-direction:column;gap:8px;">
               <label class="checkbox-row"><input type="radio" name="sr-scope" value="telnet" ${scopeMode === 'telnet' ? 'checked' : ''} /> Только для <b>Telnet</b></label>
               <label class="checkbox-row"><input type="radio" name="sr-scope" value="ssh" ${scopeMode === 'ssh' ? 'checked' : ''} /> Только для <b>SSH</b></label>
-              <label class="checkbox-row"><input type="radio" name="sr-scope" value="all" ${scopeMode === 'all' ? 'checked' : ''} /> Для <b>всех протоколов</b> (Telnet, SSH и др.)</label>
+              <label class="checkbox-row"><input type="radio" name="sr-scope" value="rdp" ${scopeMode === 'rdp' ? 'checked' : ''} /> Только для <b>RDP</b> <span style="font-size:11.5px;color:var(--text-muted);">(подстановка логина в mstsc)</span></label>
+              <label class="checkbox-row"><input type="radio" name="sr-scope" value="all" ${scopeMode === 'all' ? 'checked' : ''} /> Для <b>всех протоколов</b> (Telnet, SSH, RDP)</label>
               <label class="checkbox-row"><input type="radio" name="sr-scope" value="custom" ${scopeMode === 'custom' ? 'checked' : ''} /> Выборочно:</label>
-              <div id="sr-custom-protos" style="display:${scopeMode === 'custom' ? 'flex' : 'none'};gap:14px;padding-left:22px;">
+              <div id="sr-custom-protos" style="display:${scopeMode === 'custom' ? 'flex' : 'none'};flex-wrap:wrap;gap:14px;padding-left:22px;">
                 <label class="checkbox-row"><input type="checkbox" class="sr-pchk" value="Telnet" ${protos.includes('Telnet') ? 'checked' : ''} /> Telnet</label>
                 <label class="checkbox-row"><input type="checkbox" class="sr-pchk" value="Ssh" ${protos.includes('Ssh') ? 'checked' : ''} /> SSH</label>
+                <label class="checkbox-row"><input type="checkbox" class="sr-pchk" value="Rdp" ${protos.includes('Rdp') ? 'checked' : ''} /> RDP (логин)</label>
               </div>
             </div>
           </div>
@@ -813,6 +1080,8 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
 
     document.getElementById('sr-save').onclick = async () => {
       const scope = document.querySelector('input[name="sr-scope"]:checked')?.value || 'all';
@@ -820,8 +1089,13 @@ window.AuraModals = (() => {
       let selectedProtos = [];
       if (scope === 'telnet') selectedProtos = ['Telnet'];
       else if (scope === 'ssh') selectedProtos = ['Ssh'];
+      else if (scope === 'rdp') selectedProtos = ['Rdp'];
       else if (scope === 'custom') {
         selectedProtos = Array.from(document.querySelectorAll('.sr-pchk:checked')).map(c => c.value);
+        if (!selectedProtos.length) {
+          app.toast('Выберите хотя бы один протокол.', 'warning');
+          return;
+        }
       }
 
       const pattern = document.getElementById('sr-pattern').value.trim();
@@ -879,12 +1153,13 @@ window.AuraModals = (() => {
     }
   }
 
-  function openMacroModal(app, existing = null, initialSteps = null, defaultFolder = null) {
+  function openMacroModal(app, existing = null, initialSteps = null, defaultFolder = null, inlineOpts = null) {
+    const isInlineMode = !!(inlineOpts && typeof inlineOpts.onSaveSteps === 'function');
     const macro = existing
       ? JSON.parse(JSON.stringify(existing))
       : {
           id: null,
-          name: '',
+          name: isInlineMode ? (inlineOpts.titleLabel || 'Кастомный макрос') : '',
           folder: defaultFolder || 'Общие',
           color: '',
           hotkey: '',
@@ -915,11 +1190,14 @@ window.AuraModals = (() => {
 
     showModal(`
       <div class="modal-header">
-        <div class="modal-title">${existing ? 'Редактирование макроса' : 'Создание макроса'}</div>
+        <div class="modal-title">${isInlineMode ? `✨ Кастомный макрос${inlineOpts.titleLabel ? ` — ${esc(inlineOpts.titleLabel)}` : ''}` : (existing ? 'Редактирование макроса' : 'Создание макроса')}</div>
         <button class="mini-btn" id="m-close">✕</button>
       </div>
       <div class="modal-body">
-        <div class="form-grid">
+        ${isInlineMode ? `<div style="font-size:12px;color:var(--text-muted);background:var(--surface2);padding:8px 10px;border-radius:8px;border:1px solid var(--accent);">
+          ✨ Внутренний макрос: выполняется автоматически после входа и хранится <b>только внутри этой закладки</b> (не выводится на боковую панель «Макросы»).
+        </div>` : ''}
+        <div class="form-grid" style="${isInlineMode ? 'display:none;' : ''}">
           <div class="form-field">
             <label>Имя макроса</label>
             <input id="mac-name" class="input" value="${esc(macro.name)}" placeholder="Например: Enable + Config" />
@@ -967,7 +1245,7 @@ window.AuraModals = (() => {
           </div>
         </div>
 
-        <div class="form-grid" style="align-items:end;">
+        <div class="form-grid" style="align-items:end;${isInlineMode ? 'display:none;' : ''}">
           <div class="form-field">
             <label>Горячая клавиша:</label>
             <select id="mac-hotkey">
@@ -1014,8 +1292,8 @@ window.AuraModals = (() => {
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn" id="m-cancel">✕ Отмена</button>
-        <button class="btn btn-primary" id="mac-save">✓ ОК (Сохранить)</button>
+        <button class="btn" id="m-cancel">${isInlineMode ? '← Назад' : '✕ Отмена'}</button>
+        <button class="btn btn-primary" id="mac-save">${isInlineMode ? '✓ Применить шаги' : '✓ ОК (Сохранить)'}</button>
       </div>
     `, true);
 
@@ -1300,9 +1578,19 @@ window.AuraModals = (() => {
       };
     });
 
-    document.getElementById('m-close').onclick = closeModal;
-    document.getElementById('m-cancel').onclick = closeModal;
+    const handleCancel = () => {
+      if (isInlineMode && typeof inlineOpts.onCancel === 'function') inlineOpts.onCancel();
+      else closeModal();
+    };
+    document.getElementById('m-close').onclick = handleCancel;
+    document.getElementById('m-cancel').onclick = handleCancel;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
     document.getElementById('mac-save').onclick = async () => {
+      if (isInlineMode) {
+        inlineOpts.onSaveSteps(macro.steps);
+        return;
+      }
       const name = document.getElementById('mac-name').value.trim();
       if (!name) { app.toast('Введите имя макроса.', 'warning'); return; }
       macro.name = name;
@@ -1355,7 +1643,7 @@ window.AuraModals = (() => {
         <button class="mini-btn" id="m-close">✕</button>
       </div>
       <div class="modal-body">
-        <div class="form-grid" style="align-items:end;">
+        <div class="form-grid" style="align-items:end;${isInlineMode ? 'display:none;' : ''}">
           <div class="form-field">
             <label>Интервал (сек)</label>
             <input id="mt-interval" type="number" min="1" max="86400" class="input mono" value="${initInt}" />
@@ -1422,6 +1710,8 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
     document.getElementById('mt-start').onclick = submit;
     intEl.onkeydown = e => { if (e.key === 'Enter') submit(); };
     durEl.onkeydown = e => { if (e.key === 'Enter') submit(); };
@@ -1464,6 +1754,8 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
 
     const enableBtn = document.getElementById('mp-enable');
     if (enableBtn) {
@@ -1621,6 +1913,8 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
     document.getElementById('ch-apply').onclick = async () => {
       const mode = octalEl.value.trim();
       const rec = !!document.getElementById('ch-recursive')?.checked;
@@ -1636,35 +1930,426 @@ window.AuraModals = (() => {
   }
 
   // ==================== 7. REMOTE FILE TEXT EDITOR MODAL ====================
+  function detectEditorSyntax(remotePath) {
+    const base = String(remotePath || '').split(/[\\/]/).pop().toLowerCase();
+    const ext = base.includes('.') ? base.split('.').pop() : '';
+    if (['sh', 'bash', 'zsh', 'ksh'].includes(ext) || ['bashrc', '.bashrc', '.zshrc', '.profile', 'profile'].includes(base)) return 'shell';
+    if (['yml', 'yaml'].includes(ext)) return 'yaml';
+    if (['json', 'jsonc'].includes(ext)) return 'json';
+    if (['ini', 'conf', 'cfg', 'env', 'service', 'timer', 'socket', 'cnf', 'toml', 'properties'].includes(ext)
+      || ['nginx.conf', 'sshd_config', 'hosts', 'fstab', 'crontab', '.env', 'haproxy.cfg'].includes(base)) return 'conf';
+    if (['ios', 'cisco', 'rsc'].includes(ext) || base.includes('running-config') || base.includes('startup-config')) return 'cisco';
+    if (['log', 'out', 'err'].includes(ext)) return 'log';
+    if (ext === 'py') return 'python';
+    if (ext === 'sql') return 'sql';
+    if (['xml', 'html', 'htm', 'svg'].includes(ext)) return 'xml';
+    if (['js', 'mjs', 'ts', 'css'].includes(ext)) return 'js';
+    return 'plain';
+  }
+
+  function highlightEditorCode(raw, lang) {
+    if (!raw) return '\n';
+    const safe = esc(raw);
+    if (!lang || lang === 'plain') return safe + '\n';
+
+    const applyTokens = (line, rules) => {
+      // Protect spans with Private-Use Unicode chars (never matched by \w, \d, or syntax rules)
+      const slots = [];
+      let out = line;
+      for (const [rx, cls] of rules) {
+        out = out.replace(rx, m => {
+          if (slots.length >= 6000) return m;
+          const id = String.fromCharCode(0xE000 + slots.length);
+          slots.push(`<span class="${cls}">${m}</span>`);
+          return id;
+        });
+      }
+      return out.replace(/[\uE000-\uF8FF]/g, ch => slots[ch.charCodeAt(0) - 0xE000] || '');
+    };
+
+    const lines = safe.split('\n');
+    const rendered = lines.map(line => {
+      if (lang === 'json') {
+        return applyTokens(line, [
+          [/&quot;(?:\\.|[^&]|&(?!quot;))*&quot;(?=\s*:)/g, 're-tok-key'],
+          [/&quot;(?:\\.|[^&]|&(?!quot;))*&quot;/g, 're-tok-str'],
+          [/\b(true|false|null)\b/g, 're-tok-kw'],
+          [/-?\b\d+(?:\.\d+)?\b/g, 're-tok-num']
+        ]);
+      }
+      if (lang === 'yaml') {
+        return applyTokens(line, [
+          [/(^|\s)#.*$/g, 're-tok-cm'],
+          [/^\s*[\w.\-/]+(?=\s*:)/g, 're-tok-key'],
+          [/&quot;.*?&quot;|&#39;.*?&#39;|'.*?'/g, 're-tok-str'],
+          [/\b(true|false|yes|no|null|on|off)\b/gi, 're-tok-kw'],
+          [/\b\d+(?:\.\d+)*\b/g, 're-tok-num']
+        ]);
+      }
+      if (lang === 'conf') {
+        return applyTokens(line, [
+          [/^\s*(#|;|\/\/).*$/g, 're-tok-cm'],
+          [/^\s*\[[^\]]+\]/g, 're-tok-kw'],
+          [/^\s*[\w.\-]+(?=\s*[=:]|\s+\S)/g, 're-tok-key'],
+          [/&quot;.*?&quot;|'.*?'/g, 're-tok-str'],
+          [/\b(on|off|yes|no|true|false|allow|deny|listen|server|location|proxy_pass|include)\b/gi, 're-tok-kw'],
+          [/\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\b|\b\d+\b/g, 're-tok-num']
+        ]);
+      }
+      if (lang === 'shell') {
+        return applyTokens(line, [
+          [/(^|\s)#.*$/g, 're-tok-cm'],
+          [/&quot;.*?&quot;|'.*?'/g, 're-tok-str'],
+          [/\$[A-Za-z_]\w*|\$\{[^}]+\}/g, 're-tok-key'],
+          [/\b(if|then|else|elif|fi|for|in|do|done|while|case|esac|function|return|exit|export|local|echo|sudo|cd|grep|awk|sed|curl|systemctl|docker)\b/g, 're-tok-kw'],
+          [/\b\d+\b/g, 're-tok-num']
+        ]);
+      }
+      if (lang === 'cisco') {
+        return applyTokens(line, [
+          [/^\s*!.*$/g, 're-tok-cm'],
+          [/\b(interface|vlan|ip|route|router|bgp|ospf|access-list|permit|deny|shutdown|no|switchport|trunk|hostname|enable|line|vty|crypto|aaa|snmp-server|description)\b/gi, 're-tok-kw'],
+          [/\b\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?\b|\b(?:Gi|Fa|Te|Eth|Po|Vlan|Lo)\S*\b/g, 're-tok-num']
+        ]);
+      }
+      if (lang === 'log') {
+        return applyTokens(line, [
+          [/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?\b|\[\d{2}:\d{2}:\d{2}(?:\.\d+)?\]/g, 're-tok-ok'],
+          [/\b(ERROR|ERR|FATAL|CRITICAL|FAIL|FAILED|EXCEPTION|DENIED|DOWN|PANIC)\b/gi, 're-tok-err'],
+          [/\b(WARN|WARNING|TIMEOUT|RETRY)\b/gi, 're-tok-kw'],
+          [/\b(OK|INFO|SUCCESS|UP|CONNECTED|STARTED|READY)\b/gi, 're-tok-ok'],
+          [/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, 're-tok-num']
+        ]);
+      }
+      if (lang === 'python') {
+        return applyTokens(line, [
+          [/(^|\s)#.*$/g, 're-tok-cm'],
+          [/&quot;.*?&quot;|'.*?'/g, 're-tok-str'],
+          [/\b(def|class|import|from|as|if|elif|else|for|while|in|try|except|finally|with|return|yield|async|await|True|False|None|and|or|not|pass|break|continue)\b/g, 're-tok-kw'],
+          [/\b\d+(?:\.\d+)?\b/g, 're-tok-num']
+        ]);
+      }
+      if (lang === 'sql') {
+        return applyTokens(line, [
+          [/--.*$/g, 're-tok-cm'],
+          [/'.*?'/g, 're-tok-str'],
+          [/\b(SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|DROP|ALTER|JOIN|LEFT|RIGHT|INNER|ON|GROUP|BY|ORDER|LIMIT|AS|AND|OR|NOT|NULL|DISTINCT|INDEX)\b/gi, 're-tok-kw'],
+          [/\b\d+(?:\.\d+)?\b/g, 're-tok-num']
+        ]);
+      }
+      if (lang === 'xml') {
+        return applyTokens(line, [
+          [/&lt;!--.*?--&gt;/g, 're-tok-cm'],
+          [/&lt;\/?[\w:-]+|\/?&gt;/g, 're-tok-kw'],
+          [/&quot;.*?&quot;/g, 're-tok-str'],
+          [/\b[\w:-]+(?==)/g, 're-tok-key']
+        ]);
+      }
+      if (lang === 'js') {
+        return applyTokens(line, [
+          [/\/\/.*$/g, 're-tok-cm'],
+          [/&quot;.*?&quot;|'.*?'|`.*?`/g, 're-tok-str'],
+          [/\b(const|let|var|function|return|if|else|for|while|switch|case|break|async|await|try|catch|class|new|import|export|default|true|false|null|undefined)\b/g, 're-tok-kw'],
+          [/\b\d+(?:\.\d+)?\b/g, 're-tok-num']
+        ]);
+      }
+      return line;
+    });
+    return rendered.join('\n') + '\n';
+  }
+
   function openRemoteEditorModal(app, sessionId, remotePath, initialContent, onSaved) {
+    const rawStr = String(initialContent ?? '');
+    let eolMode = rawStr.includes('\r\n') ? 'CRLF' : 'LF';
+    let savedText = rawStr.replace(/\r\n/g, '\n');
+    let curSyntax = rawStr.length > 130000 ? 'plain' : detectEditorSyntax(remotePath);
+    let wrapOn = false;
+    let isFullscreen = false;
+    let findVisible = false;
+    let lastMatches = [];
+    let matchCursor = -1;
+
     showModal(`
       <div class="modal-header">
-        <div class="modal-title">✎ Редактирование файла</div>
-        <button class="mini-btn" id="m-close">✕</button>
+        <div class="modal-title" id="re-title">✎ Редактирование файла</div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button class="mini-btn" id="re-fs-btn" title="Во весь экран">⛶</button>
+          <button class="mini-btn" id="m-close" title="Закрыть">✕</button>
+        </div>
       </div>
-      <div class="modal-body">
-        <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-muted);">${esc(remotePath)}</div>
-        <textarea id="re-content" class="remote-editor-area" spellcheck="false">${esc(initialContent)}</textarea>
+      <div class="modal-body" style="gap:8px;">
+        <div class="re-toolbar">
+          <div class="re-path" id="re-path-lbl" title="${esc(remotePath)}">${esc(remotePath)}</div>
+          <select id="re-syntax" style="height:26px;font-size:11.5px;padding:0 6px;" title="Подсветка синтаксиса">
+            <option value="plain" ${curSyntax === 'plain' ? 'selected' : ''}>Plain</option>
+            <option value="shell" ${curSyntax === 'shell' ? 'selected' : ''}>Bash / Shell</option>
+            <option value="yaml" ${curSyntax === 'yaml' ? 'selected' : ''}>YAML</option>
+            <option value="json" ${curSyntax === 'json' ? 'selected' : ''}>JSON</option>
+            <option value="conf" ${curSyntax === 'conf' ? 'selected' : ''}>INI / Conf / Nginx</option>
+            <option value="cisco" ${curSyntax === 'cisco' ? 'selected' : ''}>Cisco / Network</option>
+            <option value="log" ${curSyntax === 'log' ? 'selected' : ''}>Log</option>
+            <option value="python" ${curSyntax === 'python' ? 'selected' : ''}>Python</option>
+            <option value="sql" ${curSyntax === 'sql' ? 'selected' : ''}>SQL</option>
+            <option value="xml" ${curSyntax === 'xml' ? 'selected' : ''}>XML / HTML</option>
+            <option value="js" ${curSyntax === 'js' ? 'selected' : ''}>JS / CSS</option>
+          </select>
+          <button type="button" class="btn" id="re-find-toggle" style="height:26px;font-size:11.5px;padding:0 8px;" title="Поиск и замена (Ctrl+F)">🔍 Поиск</button>
+          <button type="button" class="btn" id="re-wrap-toggle" style="height:26px;font-size:11.5px;padding:0 8px;" title="Перенос длинных строк">↩ Перенос</button>
+        </div>
+
+        <div class="re-findbar" id="re-findbar" style="display:none;">
+          <input id="re-find-q" class="input mono" style="flex:1;min-width:130px;height:26px;font-size:12px;" placeholder="Найти…" />
+          <input id="re-rep-q" class="input mono" style="flex:1;min-width:120px;height:26px;font-size:12px;" placeholder="Заменить на…" />
+          <label class="checkbox-row" style="font-size:11.5px;" title="Учитывать регистр"><input type="checkbox" id="re-find-case" /> Aa</label>
+          <span id="re-find-count" style="font-size:11px;color:var(--text-muted);min-width:44px;text-align:center;"></span>
+          <button type="button" class="btn" id="re-find-prev" style="height:26px;padding:0 7px;font-size:11.5px;" title="Предыдущее">↑</button>
+          <button type="button" class="btn" id="re-find-next" style="height:26px;padding:0 7px;font-size:11.5px;" title="Следующее">↓</button>
+          <button type="button" class="btn" id="re-rep-one" style="height:26px;padding:0 8px;font-size:11.5px;">Заменить</button>
+          <button type="button" class="btn" id="re-rep-all" style="height:26px;padding:0 8px;font-size:11.5px;">Все</button>
+          <button type="button" class="mini-btn" id="re-find-close">✕</button>
+        </div>
+
+        <div class="re-shell ${curSyntax === 'plain' ? 'plain-fast' : ''}" id="re-shell">
+          <div class="re-gutter" id="re-gutter">1</div>
+          <div class="re-stage">
+            <pre class="re-highlight" id="re-highlight" aria-hidden="true"></pre>
+            <textarea id="re-content" class="re-input" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+          </div>
+        </div>
+
+        <div class="re-statusbar">
+          <span id="re-cursor-info">Стр: 1 | Кол: 1</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="re-size-info"></span>
+            <button type="button" class="re-eol-btn" id="re-eol-btn" title="Переключить формат переносов строк (LF для Linux / CRLF для Windows)">${eolMode === 'CRLF' ? 'CRLF (Win)' : 'LF (Unix)'}</button>
+            <span>UTF-8</span>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
-        <button class="btn" id="m-cancel">Закрыть</button>
-        <button class="btn btn-primary" id="re-save">💾 Сохранить на сервер</button>
+        <button class="btn" id="m-cancel" style="margin-right:auto;">Закрыть</button>
+        <button class="btn" id="re-save-stay" title="Сохранить без закрытия (Ctrl+S)">💾 Сохранить (Ctrl+S)</button>
+        <button class="btn btn-primary" id="re-save">💾 Сохранить и закрыть</button>
       </div>
-    `, true);
+    `, { width: '860px' });
 
-    document.getElementById('m-close').onclick = closeModal;
-    document.getElementById('m-cancel').onclick = closeModal;
-    document.getElementById('re-save').onclick = async () => {
+    const ta = document.getElementById('re-content');
+    const pre = document.getElementById('re-highlight');
+    const gutter = document.getElementById('re-gutter');
+    const shell = document.getElementById('re-shell');
+    const pathLbl = document.getElementById('re-path-lbl');
+    const eolBtn = document.getElementById('re-eol-btn');
+    const modalBox = document.querySelector('#modal-backdrop .modal');
+    ta.value = savedText;
+
+    const isDirty = () => ta.value !== savedText;
+
+    function updateDirtyUi() {
+      pathLbl.innerHTML = (isDirty() ? '<span class="re-dirty-dot" title="Есть несохранённые изменения"></span>' : '') + esc(remotePath);
+    }
+
+    function updateGutterAndHighlight() {
+      const val = ta.value;
+      const lineCount = val.split('\n').length;
+      const nums = [];
+      for (let i = 1; i <= lineCount; i++) nums.push(i);
+      gutter.textContent = nums.join('\n');
+      const usePlainFast = curSyntax === 'plain' || val.length > 140000;
+      shell.classList.toggle('plain-fast', usePlainFast);
+      if (!usePlainFast) {
+        pre.innerHTML = highlightEditorCode(val, curSyntax);
+      }
+      document.getElementById('re-size-info').textContent = `Строк: ${lineCount} | Симв: ${val.length}`;
+      updateDirtyUi();
+      syncScroll();
+    }
+
+    function updateCursorStatus() {
+      const pos = ta.selectionStart || 0;
+      const before = ta.value.slice(0, pos);
+      const lines = before.split('\n');
+      const row = lines.length;
+      const col = lines[lines.length - 1].length + 1;
+      document.getElementById('re-cursor-info').textContent = `Стр: ${row} | Кол: ${col}`;
+    }
+
+    function syncScroll() {
+      pre.scrollTop = ta.scrollTop;
+      pre.scrollLeft = ta.scrollLeft;
+      gutter.scrollTop = ta.scrollTop;
+    }
+
+    ta.addEventListener('scroll', syncScroll);
+    ta.addEventListener('input', () => { updateGutterAndHighlight(); updateCursorStatus(); if (findVisible) recomputeMatches(false); });
+    ta.addEventListener('click', updateCursorStatus);
+    ta.addEventListener('keyup', updateCursorStatus);
+
+    ta.addEventListener('keydown', e => {
+      if (e.key === 'Tab' && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        const s = ta.selectionStart, end = ta.selectionEnd;
+        ta.value = ta.value.slice(0, s) + '  ' + ta.value.slice(end);
+        ta.selectionStart = ta.selectionEnd = s + 2;
+        updateGutterAndHighlight();
+        updateCursorStatus();
+      } else if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
+        e.preventDefault();
+        doSave(false);
+      } else if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyF' || e.code === 'KeyH')) {
+        e.preventDefault();
+        toggleFindBar(true);
+      }
+    });
+
+    function toggleFindBar(show) {
+      findVisible = show !== undefined ? show : !findVisible;
+      const fb = document.getElementById('re-findbar');
+      if (fb) fb.style.display = findVisible ? 'flex' : 'none';
+      if (findVisible) {
+        const qEl = document.getElementById('re-find-q');
+        const sel = ta.value.slice(ta.selectionStart, ta.selectionEnd);
+        if (sel && !sel.includes('\n') && sel.length < 80) qEl.value = sel;
+        qEl.focus();
+        qEl.select();
+        recomputeMatches(false);
+      } else {
+        ta.focus();
+      }
+    }
+
+    function recomputeMatches(jumpFirst = false) {
+      const q = document.getElementById('re-find-q').value;
+      const cs = !!document.getElementById('re-find-case').checked;
+      lastMatches = [];
+      matchCursor = -1;
+      if (q) {
+        const hay = cs ? ta.value : ta.value.toLowerCase();
+        const needle = cs ? q : q.toLowerCase();
+        let idx = 0;
+        while ((idx = hay.indexOf(needle, idx)) !== -1) {
+          lastMatches.push([idx, idx + needle.length]);
+          idx += Math.max(1, needle.length);
+          if (lastMatches.length >= 2000) break;
+        }
+      }
+      document.getElementById('re-find-count').textContent = q ? (lastMatches.length ? `0/${lastMatches.length}` : '0') : '';
+      if (jumpFirst && lastMatches.length) jumpMatch(1);
+    }
+
+    function jumpMatch(dir) {
+      if (!lastMatches.length) return;
+      matchCursor = (matchCursor + dir + lastMatches.length) % lastMatches.length;
+      const [s, e] = lastMatches[matchCursor];
+      ta.focus();
+      ta.setSelectionRange(s, e);
+      // Scroll line into view cleanly
+      const lineIdx = ta.value.slice(0, s).split('\n').length - 1;
+      ta.scrollTop = Math.max(0, lineIdx * 20 - ta.clientHeight / 3);
+      syncScroll();
+      updateCursorStatus();
+      document.getElementById('re-find-count').textContent = `${matchCursor + 1}/${lastMatches.length}`;
+    }
+
+    document.getElementById('re-find-toggle').onclick = () => toggleFindBar();
+    document.getElementById('re-find-close').onclick = () => toggleFindBar(false);
+    document.getElementById('re-find-q').oninput = () => recomputeMatches(false);
+    document.getElementById('re-find-case').onchange = () => recomputeMatches(false);
+    document.getElementById('re-find-q').onkeydown = e => {
+      if (e.key === 'Enter') { e.preventDefault(); jumpMatch(e.shiftKey ? -1 : 1); }
+      else if (e.key === 'Escape') { e.preventDefault(); toggleFindBar(false); }
+    };
+    document.getElementById('re-find-next').onclick = () => jumpMatch(1);
+    document.getElementById('re-find-prev').onclick = () => jumpMatch(-1);
+    document.getElementById('re-rep-one').onclick = () => {
+      const q = document.getElementById('re-find-q').value;
+      if (!q) return;
+      if (!lastMatches.length) recomputeMatches(false);
+      if (!lastMatches.length) return;
+      if (matchCursor < 0) matchCursor = 0;
+      const [s, e] = lastMatches[matchCursor];
+      const rep = document.getElementById('re-rep-q').value;
+      ta.value = ta.value.slice(0, s) + rep + ta.value.slice(e);
+      updateGutterAndHighlight();
+      recomputeMatches(false);
+      if (lastMatches.length) jumpMatch(0);
+    };
+    document.getElementById('re-rep-all').onclick = () => {
+      const q = document.getElementById('re-find-q').value;
+      if (!q) return;
+      const rep = document.getElementById('re-rep-q').value;
+      const cs = !!document.getElementById('re-find-case').checked;
+      const rx = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), cs ? 'g' : 'gi');
+      let count = 0;
+      ta.value = ta.value.replace(rx, () => { count++; return rep; });
+      updateGutterAndHighlight();
+      recomputeMatches(false);
+      app.toast(`Заменено совпадений: ${count}`, 'info');
+    };
+
+    document.getElementById('re-syntax').onchange = e => {
+      curSyntax = e.target.value;
+      updateGutterAndHighlight();
+    };
+    document.getElementById('re-wrap-toggle').onclick = e => {
+      wrapOn = !wrapOn;
+      shell.classList.toggle('wrap', wrapOn);
+      e.currentTarget.classList.toggle('active', wrapOn);
+    };
+    eolBtn.onclick = () => {
+      eolMode = eolMode === 'LF' ? 'CRLF' : 'LF';
+      eolBtn.textContent = eolMode === 'CRLF' ? 'CRLF (Win)' : 'LF (Unix)';
+      app.toast(`Формат переносов строк: ${eolMode === 'LF' ? 'LF (Unix / Linux)' : 'CRLF (Windows)'}`, 'info');
+    };
+    document.getElementById('re-fs-btn').onclick = () => {
+      isFullscreen = !isFullscreen;
+      if (modalBox) modalBox.classList.toggle('re-fullscreen', isFullscreen);
+    };
+
+    async function doSave(shouldClose) {
       try {
-        const content = document.getElementById('re-content').value;
-        await app.rpc('sftpWriteText', { sessionId, remotePath, content });
-        closeModal();
-        app.toast(`Файл сохранён: ${remotePath}`, 'success');
+        const normalized = ta.value.replace(/\r\n/g, '\n');
+        const outContent = eolMode === 'CRLF' ? normalized.replace(/\n/g, '\r\n') : normalized;
+        await app.rpc('sftpWriteText', { sessionId, remotePath, content: outContent });
+        savedText = normalized;
+        updateDirtyUi();
+        app.toast(`✓ Файл сохранён (${eolMode}): ${remotePath}`, 'success');
         if (onSaved) onSaved();
+        if (shouldClose) closeModal();
       } catch (e) {
         app.toast(e.message, 'error');
       }
-    };
+    }
+
+    function tryClose() {
+      if (!isDirty()) { closeModal(); return; }
+      showSubModal(`
+        <div class="modal-header">
+          <div class="modal-title">Несохранённые изменения</div>
+          <button class="mini-btn" id="sm-close">✕</button>
+        </div>
+        <div class="modal-body" style="font-size:13px;">
+          Файл <code>${esc(remotePath)}</code> был изменён. Сохранить изменения перед закрытием?
+        </div>
+        <div class="modal-footer">
+          <button class="btn" id="sm-discard">Закрыть без сохранения</button>
+          <button class="btn" id="sm-cancel">Отмена</button>
+          <button class="btn btn-primary" id="sm-save">💾 Сохранить</button>
+        </div>
+      `);
+      document.getElementById('sm-close').onclick = closeSubModal;
+      document.getElementById('sm-cancel').onclick = closeSubModal;
+      document.getElementById('sm-discard').onclick = () => { closeSubModal(); closeModal(); };
+      document.getElementById('sm-save').onclick = () => { closeSubModal(); doSave(true); };
+    }
+
+    document.getElementById('m-close').onclick = tryClose;
+    document.getElementById('m-cancel').onclick = tryClose;
+    document.getElementById('re-save-stay').onclick = () => doSave(false);
+    document.getElementById('re-save').onclick = () => doSave(true);
+
+    updateGutterAndHighlight();
+    updateCursorStatus();
+    setTimeout(() => ta.focus(), 30);
   }
 
   // ==================== 8. SIMPLE INPUT PROMPT MODAL ====================
@@ -1690,6 +2375,8 @@ window.AuraModals = (() => {
     setTimeout(() => { inp.focus(); inp.select(); }, 30);
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
     const submit = () => {
       const val = inp.value.trim();
       if (!val) return;
@@ -1738,7 +2425,10 @@ window.AuraModals = (() => {
         <div class="brand-logo" style="width:56px;height:56px;border-radius:16px;font-size:24px;margin:0 auto;">&gt;_</div>
         <div>
           <h2 style="font-size:20px;font-weight:700;letter-spacing:-0.02em;">AuraTerm</h2>
-          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Версия 2.1 • Портативный сетевой терминал и SFTP-клиент</div>
+          <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Версия ${esc(app.state.appVersion || '2.3.0')} • Портативный сетевой терминал и SFTP-клиент</div>
+          <div style="margin-top:8px;">
+            <button class="btn" id="about-check-upd" style="height:26px;font-size:11.5px;padding:0 12px;">🔄 Проверить обновления</button>
+          </div>
         </div>
         <div style="background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:14px 16px;text-align:left;display:flex;flex-direction:column;gap:8px;">
           <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1775,6 +2465,8 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
     document.getElementById('about-copy-email').onclick = () => {
       navigator.clipboard.writeText('adam.dudarov@icloud.com').catch(() => {});
       app.toast('Email скопирован: adam.dudarov@icloud.com', 'success');
@@ -2031,6 +2723,8 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
     document.getElementById('hl-save').onclick = async () => {
       for (const r of rules) {
         if (!r.pattern.trim()) continue;
@@ -2149,6 +2843,8 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
     document.getElementById('ib-reset').onclick = () => {
       document.getElementById('ib-rmb').value = 'pasteSmart';
       document.getElementById('ib-srmb').value = 'menu';
@@ -2557,6 +3253,123 @@ window.AuraModals = (() => {
             </div>
             ${toggleHtml('sw-show-tooltips', s.showTooltips !== false)}
           </div>
+          <div class="setting-row-card" style="flex-direction:column;align-items:stretch;gap:8px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <div class="setting-row-info">
+                <div class="setting-row-title">Умные вкладки (прогресс и уведомления о завершении)</div>
+                <div class="setting-row-desc">Показывает прогресс-бар на вкладках и плавное уведомление ✓, когда долгая команда на фоновой вкладке или в свёрнутом окне завершилась.</div>
+              </div>
+              ${toggleHtml('sw-smart-tabs', (() => { try { const v = localStorage.getItem('auraterm_smart_tabs'); if (v !== null) return v === '1'; } catch {} return s.smartTabNotifications !== false; })())}
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;border-top:1px solid var(--border);font-size:12px;">
+              <span style="color:var(--text-muted);">Где показывать всплывающие уведомления:</span>
+              <select id="sw-notify-scope" style="height:28px;padding:0 8px;border-radius:7px;background:var(--surface2);color:var(--text);border:1px solid var(--border);">
+                ${(() => {
+                  let ns = s.smartNotifyScope || 'system';
+                  try { const ls = localStorage.getItem('auraterm_notify_scope'); if (ls) ns = ls; } catch {}
+                  return [
+                    ['system', 'Внутри AuraTerm + система Windows (когда свёрнуто)'],
+                    ['app', 'Только внутри окна AuraTerm'],
+                    ['badge', 'Только значок ✓ на вкладке (без всплывающих)']
+                  ].map(([v, lbl]) => `<option value="${v}" ${ns === v ? 'selected' : ''}>${lbl}</option>`).join('');
+                })()}
+              </select>
+            </div>
+          </div>
+          <div class="setting-row-card" style="flex-direction:column;align-items:stretch;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <div class="setting-row-info">
+                <div class="setting-row-title">Сигнал терминала и уведомлений (Bell)</div>
+                <div class="setting-row-desc">Реакция на сигнал консоли (BEL) и завершение фоновой задачи: выключено, визуальная вспышка или звук. Громкость зависит от микшера Windows и ползунка ниже.</div>
+              </div>
+              <div class="setting-row-ctrl">
+                <select id="sw-bell-mode">
+                  ${(() => {
+                    let bm = s.bellMode || 'visual';
+                    try { const ls = localStorage.getItem('auraterm_bell_mode'); if (ls) bm = ls; } catch {}
+                    return [
+                      ['off', 'Выкл'],
+                      ['visual', 'Визуально'],
+                      ['sound', 'Звук'],
+                      ['both', 'Визуально + Звук']
+                    ].map(([v, lbl]) => `<option value="${v}" ${bm === v ? 'selected' : ''}>${lbl}</option>`).join('');
+                  })()}
+                </select>
+              </div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding-top:8px;border-top:1px solid var(--border);font-size:12px;">
+              <label style="display:flex;align-items:center;gap:6px;">
+                <span style="color:var(--text-muted);">Мелодия:</span>
+                <select id="sw-bell-sound" style="height:28px;padding:0 8px;border-radius:7px;background:var(--surface2);color:var(--text);border:1px solid var(--border);">
+                  ${(() => {
+                    let bs = s.bellSound || 'chime';
+                    try { const ls = localStorage.getItem('auraterm_bell_sound'); if (ls) bs = ls; } catch {}
+                    return [
+                      ['chime', 'Мягкий дзынь'],
+                      ['crystal', 'Кристалл'],
+                      ['radar', 'Радар (аккорд)'],
+                      ['retro', 'Ретро-пик (TTY)'],
+                      ['sonar', 'Сонар (мягкий)']
+                    ].map(([v, lbl]) => `<option value="${v}" ${bs === v ? 'selected' : ''}>${lbl}</option>`).join('');
+                  })()}
+                </select>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;">
+                <span style="color:var(--text-muted);">Повторы:</span>
+                <select id="sw-bell-repeat" style="height:28px;padding:0 8px;border-radius:7px;background:var(--surface2);color:var(--text);border:1px solid var(--border);">
+                  ${(() => {
+                    let br = Number(s.bellRepeat || 1);
+                    try { const ls = parseInt(localStorage.getItem('auraterm_bell_repeat') || '', 10); if (!isNaN(ls)) br = ls; } catch {}
+                    return [
+                      [1, '1 раз'],
+                      [2, '2 раза'],
+                      [3, '3 раза'],
+                      [5, '5 раз']
+                    ].map(([v, lbl]) => `<option value="${v}" ${br === v ? 'selected' : ''}>${lbl}</option>`).join('');
+                  })()}
+                </select>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;">
+                <span style="color:var(--text-muted);">Интервал:</span>
+                <select id="sw-bell-interval" style="height:28px;padding:0 8px;border-radius:7px;background:var(--surface2);color:var(--text);border:1px solid var(--border);">
+                  ${(() => {
+                    let bi = Number(s.bellIntervalMs || 600);
+                    try { const ls = parseInt(localStorage.getItem('auraterm_bell_interval') || '', 10); if (!isNaN(ls)) bi = ls; } catch {}
+                    return [
+                      [300, '0.3 сек'],
+                      [600, '0.6 сек'],
+                      [1000, '1 сек'],
+                      [2000, '2 сек'],
+                      [3000, '3 сек']
+                    ].map(([v, lbl]) => `<option value="${v}" ${bi === v ? 'selected' : ''}>${lbl}</option>`).join('');
+                  })()}
+                </select>
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;margin-left:auto;">
+                <span style="color:var(--text-muted);">Громкость:</span>
+                ${(() => {
+                  let bv = Number(s.bellVolume ?? 50);
+                  try { const ls = parseInt(localStorage.getItem('auraterm_bell_volume') || '', 10); if (!isNaN(ls)) bv = ls; } catch {}
+                  return `<input id="sw-bell-vol" type="range" min="10" max="100" step="5" value="${bv}" style="width:82px;accent-color:var(--accent);" /><span id="sw-bell-vol-val" style="min-width:32px;font-family:var(--font-mono);font-size:11.5px;color:var(--text);">${bv}%</span>`;
+                })()}
+              </label>
+              <button type="button" class="btn" id="sw-bell-test" style="height:28px;padding:0 10px;font-size:12px;">🔊 Тест</button>
+            </div>
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">Мигание иконки на панели задач (Flash Taskbar)</div>
+              <div class="setting-row-desc">Мигает иконкой AuraTerm на панели задач Windows, если окно свёрнуто и задача завершилась.</div>
+            </div>
+            ${toggleHtml('sw-flash-tb', (() => { try { const v = localStorage.getItem('auraterm_flash_taskbar'); if (v !== null) return v === '1'; } catch {} return s.flashTaskbar !== false; })())}
+          </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">📂 Контекстное меню Проводника («Открыть в AuraTerm»)</div>
+              <div class="setting-row-desc">Добавляет пункт ПКМ в Windows Explorer для открытия терминала сразу в нужной папке. Пишет только 2 изолированные ветки HKCU\...\shell\AuraTerm (без прав администратора) и полностью очищает их при выключении.</div>
+            </div>
+            ${toggleHtml('sw-explorer-menu', !!app.state.explorerMenuRegistered)}
+          </div>
           <div class="setting-row-card">
             <div class="setting-row-info">
               <div class="setting-row-title">Скругление углов окна (Windows 11)</div>
@@ -2626,6 +3439,84 @@ window.AuraModals = (() => {
           s.showTooltips = e.target.checked;
           try { localStorage.setItem('auraterm_show_tooltips', s.showTooltips ? '1' : '0'); } catch {}
           persistAll();
+        };
+        const swSmartTabs = document.getElementById('sw-smart-tabs');
+        if (swSmartTabs) swSmartTabs.onchange = e => {
+          s.smartTabNotifications = e.target.checked;
+          try { localStorage.setItem('auraterm_smart_tabs', e.target.checked ? '1' : '0'); } catch {}
+          persistAll();
+        };
+        const swNotifyScope = document.getElementById('sw-notify-scope');
+        if (swNotifyScope) swNotifyScope.onchange = e => {
+          s.smartNotifyScope = e.target.value;
+          try { localStorage.setItem('auraterm_notify_scope', s.smartNotifyScope); } catch {}
+          persistAll();
+        };
+        const swBellMode = document.getElementById('sw-bell-mode');
+        if (swBellMode) swBellMode.onchange = e => {
+          s.bellMode = e.target.value;
+          try { localStorage.setItem('auraterm_bell_mode', s.bellMode); } catch {}
+          persistAll();
+        };
+        const swBellSound = document.getElementById('sw-bell-sound');
+        if (swBellSound) swBellSound.onchange = e => {
+          s.bellSound = e.target.value;
+          try { localStorage.setItem('auraterm_bell_sound', s.bellSound); } catch {}
+          persistAll();
+          app.playBellChime?.(true, { sound: s.bellSound, repeat: 1 });
+        };
+        const swBellRepeat = document.getElementById('sw-bell-repeat');
+        if (swBellRepeat) swBellRepeat.onchange = e => {
+          s.bellRepeat = parseInt(e.target.value, 10) || 1;
+          try { localStorage.setItem('auraterm_bell_repeat', String(s.bellRepeat)); } catch {}
+          persistAll();
+        };
+        const swBellInterval = document.getElementById('sw-bell-interval');
+        if (swBellInterval) swBellInterval.onchange = e => {
+          s.bellIntervalMs = parseInt(e.target.value, 10) || 600;
+          try { localStorage.setItem('auraterm_bell_interval', String(s.bellIntervalMs)); } catch {}
+          persistAll();
+        };
+        const swBellVol = document.getElementById('sw-bell-vol');
+        const swBellVolVal = document.getElementById('sw-bell-vol-val');
+        if (swBellVol) {
+          swBellVol.oninput = e => {
+            if (swBellVolVal) swBellVolVal.textContent = e.target.value + '%';
+          };
+          swBellVol.onchange = e => {
+            s.bellVolume = parseInt(e.target.value, 10) || 50;
+            try { localStorage.setItem('auraterm_bell_volume', String(s.bellVolume)); } catch {}
+            persistAll();
+            app.playBellChime?.(true, { volume: s.bellVolume, repeat: 1 });
+          };
+        }
+        const swBellTest = document.getElementById('sw-bell-test');
+        if (swBellTest) swBellTest.onclick = () => {
+          app.playBellChime?.(true);
+        };
+        const swFlashTb = document.getElementById('sw-flash-tb');
+        if (swFlashTb) swFlashTb.onchange = e => {
+          s.flashTaskbar = e.target.checked;
+          try { localStorage.setItem('auraterm_flash_taskbar', e.target.checked ? '1' : '0'); } catch {}
+          persistAll();
+        };
+        const swExplorerMenu = document.getElementById('sw-explorer-menu');
+        if (swExplorerMenu) swExplorerMenu.onchange = async e => {
+          const want = e.target.checked;
+          try {
+            const res = await app.rpc(want ? 'registerExplorerMenu' : 'unregisterExplorerMenu');
+            app.state.explorerMenuRegistered = !!(res && res.registered);
+            swExplorerMenu.checked = app.state.explorerMenuRegistered;
+            app.toast(
+              app.state.explorerMenuRegistered
+                ? '📂 Пункт «Открыть в AuraTerm» добавлен в меню Проводника (HKCU)'
+                : '🧹 Пункт Проводника удалён, ветки HKCU\\...\\AuraTerm полностью очищены',
+              'success'
+            );
+          } catch (err) {
+            swExplorerMenu.checked = !want;
+            app.toast('Ошибка настройки меню Проводника: ' + (err?.message || err), 'error');
+          }
         };
         document.getElementById('sw-rounded-corners').onchange = e => {
           s.roundedWindowCorners = e.target.checked;
@@ -2973,6 +3864,13 @@ window.AuraModals = (() => {
             </div>
             ${toggleHtml('sw-copysel', !!s.copyOnSelect)}
           </div>
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">⚠ Осторожная вставка (предупреждение о нескольких строках)</div>
+              <div class="setting-row-desc">Показывает предпросмотр перед вставкой многострочного блока текста, чтобы случайно не выполнить опасные команды в консоли.</div>
+            </div>
+            ${toggleHtml('sw-warn-mlp', (() => { try { const v = localStorage.getItem('auraterm_warn_multiline_paste'); if (v !== null) return v === '1'; } catch {} return s.warnMultiLinePaste !== false; })())}
+          </div>
           <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;">
             <div>
               <div class="settings-pane-title" style="font-size:1rem;">Горячие клавиши (работают на RU и EN раскладке)</div>
@@ -3009,6 +3907,41 @@ window.AuraModals = (() => {
           renderCategory();
         };
         document.getElementById('sw-copysel').onchange = e => { s.copyOnSelect = e.target.checked; persistAll(); };
+        const swWarnMlp = document.getElementById('sw-warn-mlp');
+        if (swWarnMlp) swWarnMlp.onchange = e => {
+          const next = e.target.checked;
+          if (!next) {
+            // Confirm disabling paste protection to prevent accidental click
+            e.target.checked = true;
+            showSubModal(`
+              <div class="modal-header">
+                <div class="modal-title" style="color:var(--warning);">⚠ Отключить осторожную вставку?</div>
+                <button class="mini-btn" id="mlp-off-close">✕</button>
+              </div>
+              <div class="modal-body" style="display:flex;flex-direction:column;gap:8px;font-size:13px;">
+                <div>Если отключить эту защиту, текст с переносами строк из буфера обмена будет отправляться и <b>выполняться в консоли мгновенно</b> без окна подтверждения.</div>
+                <div style="font-size:12px;color:var(--text-muted);">Вы сможете в любой момент снова включить защиту здесь же в настройках.</div>
+              </div>
+              <div class="modal-footer">
+                <button class="btn btn-primary" id="mlp-off-cancel">Оставить включённой</button>
+                <button class="btn" id="mlp-off-confirm" style="border-color:rgba(255,69,58,0.45);color:#FF6961;">Всё равно отключить</button>
+              </div>
+            `, '440px');
+            document.getElementById('mlp-off-close').onclick = () => closeSubModal();
+            document.getElementById('mlp-off-cancel').onclick = () => closeSubModal();
+            document.getElementById('mlp-off-confirm').onclick = () => {
+              swWarnMlp.checked = false;
+              s.warnMultiLinePaste = false;
+              try { localStorage.setItem('auraterm_warn_multiline_paste', '0'); } catch {}
+              persistAll();
+              closeSubModal();
+            };
+            return;
+          }
+          s.warnMultiLinePaste = true;
+          try { localStorage.setItem('auraterm_warn_multiline_paste', '1'); } catch {}
+          persistAll();
+        };
         document.getElementById('sw-hk-reset').onclick = () => {
           stopHotkeyRecording();
           s.customHotkeys = {};
@@ -3095,6 +4028,7 @@ window.AuraModals = (() => {
               <button class="btn" id="sw-open-sshkeys">🔑 SSH-ключи</button>
               <button class="btn" id="sw-open-autorespond">⚡ Триггеры</button>
               <button class="btn" id="sw-open-diff">📊 Diff</button>
+              <button class="btn" id="sw-open-topology">🗺 Карта сети</button>
             </div>
           </div>
           <div class="setting-row-card">
@@ -3266,6 +4200,8 @@ window.AuraModals = (() => {
         if (swArBtn) swArBtn.onclick = () => window.AuraProTools?.openAutoRespondModal(app);
         const swDiffBtn = document.getElementById('sw-open-diff');
         if (swDiffBtn) swDiffBtn.onclick = () => window.AuraProTools?.openConfigDiffModal(app);
+        const swTopoBtn = document.getElementById('sw-open-topology');
+        if (swTopoBtn) swTopoBtn.onclick = () => window.AuraProTools?.openTopologyModal(app);
         document.getElementById('sw-mon-on').onchange = e => { s.enableServerMonitoring = e.target.checked; persistAll(); window.AuraSftpMonitor?.refreshMonitoringSettings(); };
         document.getElementById('sw-mon-int').onchange = e => { s.monitoringIntervalSec = parseInt(e.target.value, 10) || 5; persistAll(); window.AuraSftpMonitor?.refreshMonitoringSettings(); };
         document.getElementById('sw-ka-on').onchange = e => { s.enableKeepAlive = e.target.checked; persistAll(); };
@@ -3393,6 +4329,14 @@ window.AuraModals = (() => {
             <button class="btn" id="sw-reset-settings">↺ Сбросить настройки</button>
           </div>
 
+          <div class="setting-row-card">
+            <div class="setting-row-info">
+              <div class="setting-row-title">📥 Импорт сессий из PuTTY, MobaXterm, OpenSSH и SecureCRT</div>
+              <div class="setting-row-desc">Перенесите хосты и папки из другого терминала в 1 клик (дубликаты пропускаются автоматически).</div>
+            </div>
+            <button class="btn btn-primary" id="sw-import-comp">📥 Импорт из терминалов…</button>
+          </div>
+
           <div class="setting-row-card" style="border-color:rgba(240,100,100,0.35);background:rgba(240,100,100,0.05);">
             <div class="setting-row-info">
               <div class="setting-row-title" style="color:var(--danger);">Полный сброс до заводского состояния</div>
@@ -3403,6 +4347,8 @@ window.AuraModals = (() => {
         `;
         document.getElementById('sw-open-data').onclick = () => window.chrome?.webview?.postMessage({ action: 'openDataFolder', payload: {} });
         document.getElementById('sw-open-mp').onclick = () => openMasterPasswordModal(app);
+        const swImpComp = document.getElementById('sw-import-comp');
+        if (swImpComp) swImpComp.onclick = () => window.AuraProTools?.openCompetitorImportModal(app);
 
         document.getElementById('sw-export-data').onclick = () => {
           const bmCount = (app.state.bookmarks || []).length;
@@ -3699,8 +4645,15 @@ window.AuraModals = (() => {
           <div style="text-align:center;padding:18px 10px;display:flex;flex-direction:column;align-items:center;gap:14px;">
             <div class="brand-logo" style="width:60px;height:60px;border-radius:18px;font-size:24px;">&gt;_</div>
             <div>
-              <div style="font-size:1.35rem;font-weight:700;">AuraTerm v2.1</div>
+              <div style="font-size:1.35rem;font-weight:700;">AuraTerm v${esc(app.state.appVersion || '2.3.0')}</div>
               <div style="font-size:0.9rem;color:var(--text-muted);margin-top:3px;">Портативный сетевой терминал, SFTP-клиент и менеджер подсетей</div>
+              <div style="margin-top:10px;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;">
+                <button class="btn btn-primary" id="sw-check-upd" style="height:28px;font-size:12px;padding:0 12px;">🔄 Проверить обновления</button>
+                <label class="checkbox-row" style="font-size:12px;color:var(--text-muted);">
+                  <input type="checkbox" id="sw-auto-upd" ${s.checkUpdatesOnStart !== false ? 'checked' : ''} />
+                  Проверять при запуске
+                </label>
+              </div>
             </div>
             <div style="width:100%;max-width:460px;background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:16px;text-align:left;display:flex;flex-direction:column;gap:10px;">
               <div style="display:flex;justify-content:space-between;">
@@ -3731,6 +4684,10 @@ window.AuraModals = (() => {
           navigator.clipboard.writeText('adam.dudarov@icloud.com').catch(() => {});
           app.toast('Email скопирован: adam.dudarov@icloud.com', 'success');
         };
+        const swCheckUpd = document.getElementById('sw-check-upd');
+        if (swCheckUpd) swCheckUpd.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
+        const swAutoUpd = document.getElementById('sw-auto-upd');
+        if (swAutoUpd) swAutoUpd.onchange = e => { s.checkUpdatesOnStart = e.target.checked; persistAll(); };
         const swGhBtn = document.getElementById('sw-copy-github');
         if (swGhBtn) {
           swGhBtn.onclick = () => {
@@ -4316,6 +5273,8 @@ window.AuraModals = (() => {
 
     document.getElementById('m-close').onclick = closeModal;
     document.getElementById('m-cancel').onclick = closeModal;
+    const aboutUpdBtn = document.getElementById('about-check-upd');
+    if (aboutUpdBtn) aboutUpdBtn.onclick = () => window.AuraProTools?.checkForUpdates(app, false);
 
     const qEl = document.getElementById('log-q');
     const fileFilterEl = document.getElementById('log-file-filter');

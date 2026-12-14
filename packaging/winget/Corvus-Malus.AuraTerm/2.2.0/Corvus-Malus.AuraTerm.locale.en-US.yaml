@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: Corvus-Malus.AuraTerm
+PackageVersion: 2.2.0
+PackageLocale: en-US
+Publisher: Adam Dudarov
+PublisherUrl: https://github.com/Corvus-Malus
+PublisherSupportUrl: https://github.com/Corvus-Malus/AuraTerm/issues
+Author: Adam Dudarov
+PackageName: AuraTerm
+PackageUrl: https://github.com/Corvus-Malus/AuraTerm
+License: MIT
+LicenseUrl: https://github.com/Corvus-Malus/AuraTerm/blob/main/LICENSE
+Copyright: Copyright (c) 2026 Adam Dudarov
+ShortDescription: Portable Windows network terminal (SSH, Telnet, SFTP, Serial, Jump Host, Tunnels & Engineer Toolkit)
+Description: >-
+  AuraTerm is a 100% portable Windows desktop network terminal emulator (WPF + WebView2 + xterm.js)
+  for network engineers, sysadmins, and DevOps. Includes SSH with Jump Host and port forwarding/SOCKS5 tunnels,
+  Telnet, SFTP/SCP, Serial/COM, CIDR subnet auto-login, macros with timers, built-in TFTP/HTTP file server,
+  SSH key manager with 1-click ssh-copy-id, Auto-Respond triggers, Config Diff, 35 themes, and 5 UI languages.
+Moniker: auraterm
+Tags:
+- ssh
+- telnet
+- terminal
+- sftp
+- serial
+- network
+- portable
+- tftp
+- tunnels
+ReleaseNotesUrl: https://github.com/Corvus-Malus/AuraTerm/releases/tag/v2.2.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

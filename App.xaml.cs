@@ -24,10 +24,10 @@ public partial class App : Application
             return;
         }
 
-        var incomingUri = UriProtocolService.FindUriArg(e.Args);
+        var incomingUri = UriProtocolService.FindUriArg(e.Args) ?? UriProtocolService.FindCwdArg(e.Args);
         if (!string.IsNullOrEmpty(incomingUri) && UriProtocolService.TryForwardToRunningInstance(incomingUri))
         {
-            // Existing AuraTerm window received the auraterm:// link and will open a new tab!
+            // Existing AuraTerm window received the auraterm:// link or --cwd folder and will open a new tab!
             Shutdown(0);
             return;
         }
